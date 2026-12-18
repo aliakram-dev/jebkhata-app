@@ -29,6 +29,22 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      # The simulated Android for screen tests (about 200 MB). Kept between runs, and downloaded
+      # with retries, because Maven Central sometimes answers "Too Many Requests".
+      - uses: actions/cache@v4
+        with:
+          path: app/build/robolectric-jars
+          key: robolectric-android-all-instrumented-15-robolectric-12650502-i7
+
+      - name: Get the simulated Android for tests
+        run: |
+          f=app/build/robolectric-jars/android-all-instrumented-15-robolectric-12650502-i7.jar
+          if [ ! -s "$f" ]; then
+            mkdir -p app/build/robolectric-jars
+            curl -fL --retry 8 --retry-delay 30 --retry-all-errors -o "$f" \
+              https://repo1.maven.org/maven2/org/robolectric/android-all-instrumented/15-robolectric-12650502-i7/android-all-instrumented-15-robolectric-12650502-i7.jar
+          fi
+
       - name: Run unit tests
         run: ./gradlew --no-daemon testDebugUnitTest
 

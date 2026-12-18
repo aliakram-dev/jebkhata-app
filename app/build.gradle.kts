@@ -126,6 +126,9 @@ val robolectricJars = layout.buildDirectory.dir("robolectric-jars")
 val copyRobolectricJars by tasks.registering(Copy::class) {
     from(robolectricSdk)
     into(robolectricJars)
+    // The build machine may already have it (kept from an earlier run): then nothing is downloaded.
+    val jar = robolectricJars.map { it.file("android-all-instrumented-15-robolectric-12650502-i7.jar").asFile }
+    onlyIf { !jar.get().exists() }
 }
 tasks.withType<Test>().configureEach {
     dependsOn(copyRobolectricJars)
