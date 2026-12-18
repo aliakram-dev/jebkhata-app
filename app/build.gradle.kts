@@ -114,3 +114,21 @@ dependencies {
     testImplementation(libs.androidx.compose.ui.test.junit4)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
 }
+
+// The simulated Android that screen tests run on. Gradle downloads it like any other library
+// (with retries and caching), and the tests use that copy instead of downloading it themselves.
+val robolectricSdk: Configuration by configurations.creating { isTransitive = false }
+dependencies {
+    // Robolectric 4.14.1 + sdk 34. Change together with the robolectric version.
+    robolectricSdk("org.robolectric:android-all-instrumented:14-robolectric-10818077-i7")
+}
+val robolectricJars = layout.buildDirectory.dir("robolectric-jars")
+val copyRobolectricJars by tasks.registering(Copy::class) {
+    from(robolectricSdk)
+    into(robolectricJars)
+}
+tasks.withType<Test>().configureEach {
+    dependsOn(copyRobolectricJars)
+    systemProperty("robolectric.offline", "true")
+    systemProperty("robolectric.dependency.dir", robolectricJars.get().asFile.absolutePath)
+}
