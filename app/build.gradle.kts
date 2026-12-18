@@ -30,8 +30,8 @@ android {
         applicationId = "com.jebkhata.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "1.1.0-beta.3"
+        versionCode = 5
+        versionName = "1.1.0-beta.4"
         manifestPlaceholders["appLabel"] = "JebKhata"
         buildConfigField("boolean", "FIREBASE_ENABLED", firebaseEnabled.toString())
         buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"${googleWebClientId()}\"")
@@ -71,6 +71,10 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+    testOptions {
+        // Lets the tests run the app's real screens and database on a simulated phone (Robolectric).
+        unitTests.isIncludeAndroidResources = true
+    }
     buildFeatures {
         compose = true
         buildConfig = true
@@ -101,4 +105,12 @@ dependencies {
     testImplementation(libs.junit)
     // Real org.json for unit tests (Android's copy only works on a phone).
     testImplementation(libs.org.json)
+    // Screen and account tests on a simulated phone.
+    testImplementation(libs.robolectric)
+    testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.androidx.test.core)
+    testImplementation(libs.androidx.test.ext.junit)
+    testImplementation(platform(libs.androidx.compose.bom))
+    testImplementation(libs.androidx.compose.ui.test.junit4)
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
 }

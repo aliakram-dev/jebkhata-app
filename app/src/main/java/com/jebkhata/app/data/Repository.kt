@@ -12,7 +12,9 @@ import com.jebkhata.app.domain.Txn
 import com.jebkhata.app.domain.TxnType
 import com.jebkhata.app.domain.UdhaarEntry
 import com.jebkhata.app.domain.UdhaarKind
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -27,16 +29,54 @@ import java.time.LocalDate
 /**
  * The one place screens read and write data. Every write runs off the main thread,
  * then reloads everything into [data], and the screens redraw by themselves.
+ *
+ * With accounts on, the data on this phone always belongs to exactly one account ([owner]).
+ * Changes are copied online only to that account, and signing out clears the phone.
  */
-class Repository(context: Context) {
+class Repository(
+    context: Context,
+    /** The account and online copy, or null when this build has no Firebase settings. */
+    val cloud: Cloud? = if (BuildConfig.FIREBASE_ENABLED) CloudSync(Prefs(context.applicationContext)) else null,
+    private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val main: CoroutineDispatcher = Dispatchers.Main,
+) {
+    private val appContext = context.applicationContext
     private val db = Db(context.applicationContext)
     val prefs = Prefs(context.applicationContext)
 
-    /** The account and online copy, or null when this build has no Firebase settings. */
-    val cloud: CloudSync? = if (BuildConfig.FIREBASE_ENABLED) CloudSync(prefs) else null
-
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + io)
     private val lock = Mutex()
+    /** One account step at a time (linking, sign-out, delete). */
+    private val accountLock = Mutex()
+
+    /**
+     * Account steps always run to the end, even if the screen that started them closes
+     * (signing out changes the screen at once). Stopping halfway could leave data on the phone.
+     */
+    private suspend fun <T> accountStep(block: suspend () -> T): T =
+        withContext(io + NonCancellable) { accountLock.withLock { block() } }
+
+    private val _setupDone = MutableStateFlow(prefs.setupDone)
+    /** True once the user has a name (the profile step is done). */
+    val setupDone: StateFlow<Boolean> = _setupDone.asStateFlow()
+
+    private val _owner = MutableStateFlow(startingOwner())
+    /** The account the phone's data belongs to, or null when it belongs to none yet. */
+    val owner: StateFlow<String?> = _owner.asStateFlow()
+
+    /**
+     * The old beta signed out without clearing the phone. Data like that belonged to an account
+     * (it was saved online at some point) but nobody owns it now: treat it as another account's,
+     * so it is cleared instead of being copied into whoever signs in next.
+     */
+    private fun startingOwner(): String? =
+        prefs.cloudUid ?: if (cloud != null && prefs.cloudLastSaved > 0L) LinkPlan.PREVIOUS_ACCOUNT else null
+
+    /** True when someone is signed in and the phone's data is theirs. */
+    fun isLinked(): Boolean {
+        val uid = cloud?.user?.value?.uid ?: return false
+        return uid == _owner.value
+    }
 
     private val _data = MutableStateFlow(AppData())
     val data: StateFlow<AppData> = _data.asStateFlow()
@@ -72,7 +112,7 @@ class Repository(context: Context) {
                     val before = _data.value
                     val wasLoaded = _loaded.value
                     _data.value = db.loadAll()
-                    if (ok && wasLoaded) cloud?.push(before, _data.value)
+                    if (ok && wasLoaded && isLinked()) cloud?.push(before, _data.value)
                 } catch (e: Exception) {
                     android.util.Log.e("JebKhata", "Load failed", e)
                     _error.value = "Couldn't read your data."
@@ -80,7 +120,7 @@ class Repository(context: Context) {
                 _loaded.value = true
                 ok
             }
-            if (ok) after?.let { kotlinx.coroutines.withContext(Dispatchers.Main) { it() } }
+            if (ok) after?.let { withContext(main) { it() } }
         }
     }
 
@@ -161,7 +201,7 @@ class Repository(context: Context) {
     /** Saves the user's name, here and online. */
     fun setUserName(name: String) {
         prefs.userName = name
-        cloud?.pushName(prefs.userName)
+        if (isLinked()) cloud?.pushName(prefs.userName)
     }
 
     /** First launch: saves the name and, if given, the money the user starts with. */
@@ -179,6 +219,7 @@ class Repository(context: Context) {
             }
         }
         prefs.setupDone = true
+        _setupDone.value = true
     }
 
     fun exportJson(): String = Backup.toJson(_data.value, prefs.userName)
@@ -199,9 +240,9 @@ class Repository(context: Context) {
     // ---------- Account and online copy ----------
 
     sealed interface LinkResult {
-        /** This phone is now linked. [restored] is true when data came down from the account. */
+        /** The phone's data now belongs to the signed-in account. [restored] is true when it came down from the account. */
         data class Linked(val restored: Boolean) : LinkResult
-        /** Both this phone and the account have entries. The user must pick which to keep. */
+        /** Both this phone (data from before accounts) and the account have entries. The user must pick. */
         data object NeedsChoice : LinkResult
         data class Failed(val message: String) : LinkResult
     }
@@ -212,30 +253,42 @@ class Repository(context: Context) {
     /** Online data fetched by [linkAfterSignIn], kept while the user picks which copy to keep. */
     private var fetched: Pair<AppData, String>? = null
 
-    /**
-     * Call right after signing in. Links this phone to the account:
-     * - nothing online yet: this phone's data is uploaded;
-     * - nothing on this phone yet: the online data is downloaded (a new or reset phone);
-     * - both have entries: returns [LinkResult.NeedsChoice].
-     */
-    suspend fun linkAfterSignIn(): LinkResult = withContext(Dispatchers.IO) {
-        val c = cloud ?: return@withContext LinkResult.Failed("Sign-in isn't set up in this version of the app.")
+    /** Runs right after signing in. Makes the phone's data belong to that account; see [LinkPlan]. */
+    suspend fun linkAfterSignIn(): LinkResult = accountStep link@{
+        val c = cloud ?: return@link LinkResult.Failed("Sign-in isn't set up in this version of the app.")
+        val uid = c.user.value?.uid ?: return@link LinkResult.Failed("Please sign in again.")
+        if (_owner.value == uid) return@link LinkResult.Linked(restored = false)
         try {
             val online = c.download()
-            fetched = online
             val local = _data.value
-            when {
-                online == null -> {
-                    c.uploadAll(local, prefs.userName)
-                    c.markLinked()
-                    LinkResult.Linked(restored = false)
-                }
-                !local.hasOwnEntries() -> {
-                    useOnline(online)
-                    c.markLinked()
+            when (LinkPlan.decide(_owner.value, uid, local.hasOwnEntries(), online != null)) {
+                LinkStep.ALREADY_LINKED -> LinkResult.Linked(restored = false)
+                LinkStep.DOWNLOAD -> {
+                    useOnline(online!!)
+                    setOwner(uid)
                     LinkResult.Linked(restored = true)
                 }
-                else -> LinkResult.NeedsChoice
+                LinkStep.WIPE_AND_DOWNLOAD -> {
+                    wipeLocal()
+                    useOnline(online!!)
+                    setOwner(uid)
+                    LinkResult.Linked(restored = true)
+                }
+                LinkStep.WIPE_AND_START -> {
+                    wipeLocal()
+                    c.uploadAll(_data.value, "")
+                    setOwner(uid)
+                    LinkResult.Linked(restored = false)
+                }
+                LinkStep.UPLOAD_LOCAL -> {
+                    c.uploadAll(local, prefs.userName)
+                    setOwner(uid)
+                    LinkResult.Linked(restored = false)
+                }
+                LinkStep.ASK -> {
+                    fetched = online
+                    LinkResult.NeedsChoice
+                }
             }
         } catch (e: Exception) {
             android.util.Log.e("JebKhata", "Linking failed", e)
@@ -244,8 +297,10 @@ class Repository(context: Context) {
     }
 
     /** The user's pick when both copies have entries: keep the online copy, or keep this phone's. */
-    suspend fun resolveLink(keepOnline: Boolean): LinkResult = withContext(Dispatchers.IO) {
-        val c = cloud ?: return@withContext LinkResult.Failed("Sign-in isn't set up in this version of the app.")
+    suspend fun resolveLink(keepOnline: Boolean): LinkResult = accountStep link@{
+        val c = cloud ?: return@link LinkResult.Failed("Sign-in isn't set up in this version of the app.")
+        val uid = c.user.value?.uid ?: return@link LinkResult.Failed("Please sign in again.")
+        if (_owner.value == uid) return@link LinkResult.Linked(restored = false)
         try {
             if (keepOnline) {
                 val online = fetched ?: c.download()
@@ -254,7 +309,7 @@ class Repository(context: Context) {
                 c.uploadAll(_data.value, prefs.userName)
             }
             fetched = null
-            c.markLinked()
+            setOwner(uid)
             LinkResult.Linked(restored = keepOnline)
         } catch (e: Exception) {
             android.util.Log.e("JebKhata", "Linking failed", e)
@@ -262,19 +317,80 @@ class Repository(context: Context) {
         }
     }
 
+    private fun setOwner(uid: String) {
+        prefs.cloudUid = uid
+        _owner.value = uid
+    }
+
     /** Replaces this phone's data with the online copy. Not copied back online, since it came from there. */
     private suspend fun useOnline(online: Pair<AppData, String>) {
         lock.withLock {
             db.replaceAll(online.first)
-            if (online.second.isNotBlank()) prefs.userName = online.second
-            prefs.setupDone = true
+            prefs.userName = online.second
+            // Someone who stopped before entering their name still gets the profile step.
+            prefs.setupDone = online.second.isNotBlank()
+            _setupDone.value = prefs.setupDone
             _data.value = db.loadAll()
         }
     }
 
-    /** Signs out. The data stays on this phone. */
-    fun signOut() {
-        cloud?.signOut()
-        fetched = null
+    /** Clears the phone like a fresh install: entries, name, PIN and account. Nothing is sent online. */
+    private suspend fun wipeLocal() {
+        lock.withLock {
+            db.resetAll()
+            prefs.clearUserData()
+            fetched = null
+            _owner.value = null
+            _setupDone.value = false
+            _data.value = db.loadAll()
+        }
+    }
+
+    /** Makes Google ask which account to use next time. Only with real Firebase (not in tests). */
+    private suspend fun forgetGoogle() {
+        if (cloud is CloudSync) GoogleSignIn.forget(appContext)
+    }
+
+    sealed interface SignOutResult {
+        data object SignedOut : SignOutResult
+        /** Some changes haven't reached the account yet. Signing out now would lose them. */
+        data object NotSaved : SignOutResult
+    }
+
+    /**
+     * Signs out and clears the phone, so the next person to sign in starts clean.
+     * First waits for every change to reach the account; if that doesn't happen and [force] is false,
+     * nothing is changed and [SignOutResult.NotSaved] comes back.
+     * Only data that belongs to the signed-in account is cleared.
+     */
+    suspend fun signOut(force: Boolean = false): SignOutResult = accountStep out@{
+        val c = cloud ?: return@out SignOutResult.SignedOut
+        val wasLinked = isLinked()
+        if (!force && wasLinked && !c.flush(10_000)) return@out SignOutResult.NotSaved
+        // Signing out first stops any more copying online, then the phone is cleared.
+        // Data that isn't this account's (from before accounts existed) is left alone.
+        c.signOut()
+        if (wasLinked) wipeLocal()
+        forgetGoogle()
+        SignOutResult.SignedOut
+    }
+
+    /** Deletes the online data, the account and this phone's data. Returns a message when it didn't work. */
+    suspend fun deleteMyAccount(): String? = accountStep del@{
+        val c = cloud ?: return@del null
+        when (val r = c.deleteAccount()) {
+            DeleteResult.Deleted -> {
+                wipeLocal()
+                forgetGoogle()
+                null
+            }
+            DeleteResult.SignInAgainFirst ->
+                "For your safety, please sign in again before deleting. Sign out, sign in, then tap Delete account."
+            is DeleteResult.Failed -> {
+                // If some online data went before the failure, put it back from this phone.
+                if (isLinked()) runCatching { c.uploadAll(_data.value, prefs.userName) }
+                r.message
+            }
+        }
     }
 }

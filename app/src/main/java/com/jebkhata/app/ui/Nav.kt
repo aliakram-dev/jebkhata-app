@@ -57,6 +57,13 @@ class Navigator {
         if (stack.size > 1) stack.removeAt(stack.lastIndex) else tab = Tab.HOME
     }
 
+    /** Back to Home with nothing open, like a fresh start. Used after signing out. */
+    fun reset() {
+        forward = false
+        while (stack.size > 1) stack.removeAt(stack.lastIndex)
+        tab = Tab.HOME
+    }
+
     /** Goes back to the tabs and opens [tab]. */
     fun openTab(tab: Tab) {
         forward = false

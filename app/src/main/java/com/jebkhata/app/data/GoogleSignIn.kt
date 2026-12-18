@@ -2,6 +2,7 @@ package com.jebkhata.app.data
 
 import android.content.Context
 import android.util.Log
+import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
@@ -22,6 +23,15 @@ object GoogleSignIn {
 
     /** True when this build can offer Sign in with Google. */
     val available: Boolean get() = BuildConfig.GOOGLE_WEB_CLIENT_ID.isNotBlank()
+
+    /** After signing out: makes Google ask which account to use next time, instead of reusing the last one. */
+    suspend fun forget(context: Context) {
+        try {
+            CredentialManager.create(context).clearCredentialState(ClearCredentialStateRequest())
+        } catch (e: Exception) {
+            Log.w("JebKhata", "Couldn't clear Google sign-in state", e)
+        }
+    }
 
     /** [activityContext] must be an Activity, because the picker opens on top of it. */
     suspend fun idToken(activityContext: Context): String {

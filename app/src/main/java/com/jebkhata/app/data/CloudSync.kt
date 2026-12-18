@@ -29,96 +29,60 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * The user's account (Firebase Authentication) and the online copy of their data (Firestore).
+ * The real [Cloud]: Firebase Authentication for accounts and Firestore for the online copy.
  *
- * The phone's own database stays the main copy, so the app works fully offline.
- * Once this phone is "linked" to an account, every change is copied online in the background.
  * Firestore keeps changes made without internet and sends them when the phone is back online,
  * even after the app is closed.
  */
-class CloudSync(private val prefs: Prefs) {
+class CloudSync(private val prefs: Prefs) : Cloud {
     private val auth = FirebaseAuth.getInstance()
-    private val db = FirebaseFirestore.getInstance()
-
-    data class User(val uid: String, val email: String, val name: String)
+    /** Replaced after sign-out, when the old account's cache is cleared. */
+    private var db = FirebaseFirestore.getInstance()
 
     private val _user = MutableStateFlow(auth.currentUser?.toUser())
-    /** The signed-in account, or null. */
-    val user: StateFlow<User?> = _user.asStateFlow()
-
-    private val _linked = MutableStateFlow(isLinkedNow())
-    /** True when this phone's data is tied to the signed-in account, so changes are copied online. */
-    val linked: StateFlow<Boolean> = _linked.asStateFlow()
+    override val user: StateFlow<CloudUser?> = _user.asStateFlow()
 
     private val pending = AtomicInteger(0)
     private val _waiting = MutableStateFlow(false)
-    /** True while some changes have not reached the internet yet. */
-    val waiting: StateFlow<Boolean> = _waiting.asStateFlow()
+    override val waiting: StateFlow<Boolean> = _waiting.asStateFlow()
 
     private val _lastSaved = MutableStateFlow(prefs.cloudLastSaved.takeIf { it > 0 })
-    /** When a change last reached the internet, in milliseconds. */
-    val lastSaved: StateFlow<Long?> = _lastSaved.asStateFlow()
+    override val lastSaved: StateFlow<Long?> = _lastSaved.asStateFlow()
 
     private val _problem = MutableStateFlow<String?>(null)
-    /** A plain message when saving online keeps failing for a reason other than no internet. */
-    val problem: StateFlow<String?> = _problem.asStateFlow()
+    override val problem: StateFlow<String?> = _problem.asStateFlow()
 
     init {
-        auth.addAuthStateListener {
-            _user.value = it.currentUser?.toUser()
-            _linked.value = isLinkedNow()
-        }
+        auth.addAuthStateListener { _user.value = it.currentUser?.toUser() }
     }
 
-    private fun isLinkedNow(): Boolean {
-        val uid = auth.currentUser?.uid ?: return false
-        return uid == prefs.cloudUid
-    }
-
-    private fun FirebaseUser.toUser() = User(uid, email.orEmpty(), displayName.orEmpty())
+    private fun FirebaseUser.toUser() = CloudUser(uid, email.orEmpty(), displayName.orEmpty())
 
     private fun requireUid(): String = auth.currentUser?.uid ?: throw IllegalStateException("Not signed in")
 
     private fun root(uid: String): DocumentReference = db.collection("users").document(uid)
 
-    // ---------- Signing in and out ----------
+    // ---------- Signing in ----------
 
-    suspend fun signIn(email: String, password: String) {
+    override suspend fun signIn(email: String, password: String) {
         auth.signInWithEmailAndPassword(email.trim(), password).await()
     }
 
-    suspend fun createAccount(email: String, password: String) {
+    override suspend fun createAccount(email: String, password: String) {
         auth.createUserWithEmailAndPassword(email.trim(), password).await()
     }
 
-    suspend fun sendPasswordReset(email: String) {
+    override suspend fun sendPasswordReset(email: String) {
         auth.sendPasswordResetEmail(email.trim()).await()
     }
 
-    /** Signs in with the ID token that Sign in with Google returned. */
-    suspend fun signInWithGoogle(idToken: String) {
+    override suspend fun signInWithGoogle(idToken: String) {
         auth.signInWithCredential(GoogleAuthProvider.getCredential(idToken, null)).await()
     }
 
-    /** Ties this phone's data to the signed-in account. From now on changes are copied online. */
-    fun markLinked() {
-        prefs.cloudUid = requireUid()
-        _linked.value = true
-        _problem.value = null
-    }
+    // ---------- The online copy ----------
 
-    /** Signs out. The data stays on this phone, but changes are no longer copied online. */
-    fun signOut() {
-        prefs.cloudUid = null
-        auth.signOut()
-        _linked.value = false
-        _problem.value = null
-    }
-
-    // ---------- Reading and writing the online copy ----------
-
-    /** Downloads everything. Returns null when this account has no data online yet. Needs internet. */
-    suspend fun download(): Pair<AppData, String>? {
+    override suspend fun download(): Pair<AppData, String>? {
         val uid = requireUid()
         val profile = root(uid).get(Source.SERVER).await()
         if (!profile.exists()) return null
@@ -130,8 +94,7 @@ class CloudSync(private val prefs: Prefs) {
         return CloudCodec.fromDocs(collections) to (profile.getString("userName") ?: "")
     }
 
-    /** Makes the online copy exactly match [data]: writes every row and removes rows that aren't on this phone. */
-    suspend fun uploadAll(data: AppData, userName: String) {
+    override suspend fun uploadAll(data: AppData, userName: String) {
         val uid = requireUid()
         val wanted = CloudCodec.docs(data)
         val online = onlineKeys(uid)
@@ -140,39 +103,59 @@ class CloudSync(private val prefs: Prefs) {
         withTimeoutOrNull(30_000) { Tasks.whenAll(tasks).await() }
     }
 
-    /** Copies the difference between [old] and [new] online. Does nothing when not linked. */
-    fun push(old: AppData, new: AppData) {
-        if (!isLinkedNow()) return
+    override fun push(old: AppData, new: AppData) {
+        val uid = auth.currentUser?.uid ?: return
         val changes = CloudCodec.diff(old, new)
         if (changes.isEmpty) return
-        commit(requireUid(), changes, null)
+        commit(uid, changes, null)
     }
 
-    /** Copies the user's name online. Does nothing when not linked. */
-    fun pushName(userName: String) {
-        if (!isLinkedNow()) return
-        commit(requireUid(), CloudCodec.Changes(emptyMap(), emptySet()), profile(userName))
+    override fun pushName(userName: String) {
+        val uid = auth.currentUser?.uid ?: return
+        commit(uid, CloudCodec.Changes(emptyMap(), emptySet()), profile(userName))
     }
 
-    /**
-     * Deletes all online data, then the account itself, and signs out. The data on this phone stays.
-     * Returns a message when the account could not be deleted, or null when everything went.
-     */
-    suspend fun deleteAccount(): String? {
-        val user = auth.currentUser ?: return null
+    override suspend fun flush(timeoutMs: Long): Boolean =
+        withTimeoutOrNull(timeoutMs) { db.waitForPendingWrites().await(); true } ?: false
+
+    override suspend fun signOut() {
+        auth.signOut()
+        // Right away, not when Firebase gets round to telling us, so the screens switch at once.
+        _user.value = null
+        // Forget everything cached from that account, so nothing of it stays on the phone.
+        try {
+            db.terminate().await()
+            FirebaseFirestore.getInstance().clearPersistence().await()
+        } catch (e: Exception) {
+            Log.w("JebKhata", "Couldn't clear the online cache", e)
+        }
+        db = FirebaseFirestore.getInstance()
+        pending.set(0)
+        _waiting.value = false
+        _lastSaved.value = null
+        _problem.value = null
+    }
+
+    override suspend fun deleteAccount(): DeleteResult {
+        val user = auth.currentUser ?: return DeleteResult.Deleted
+        // Firebase refuses to delete an account that signed in a while ago. Check first, before
+        // any data is touched, so we never end up with the data gone but the account still there.
+        val signedInAt = user.metadata?.lastSignInTimestamp ?: 0L
+        if (System.currentTimeMillis() - signedInAt > 4 * 60_000L) return DeleteResult.SignInAgainFirst
+
         val uid = user.uid
-        val tasks = commit(uid, CloudCodec.Changes(emptyMap(), onlineKeys(uid)), null, deleteProfile = true)
-        // The online data must really be gone before the account is, or it could never be deleted.
-        withTimeoutOrNull(60_000) { Tasks.whenAll(tasks).await(); true }
-            ?: return "No internet. Your account was not deleted. Please try again when you're online."
         return try {
+            val tasks = commit(uid, CloudCodec.Changes(emptyMap(), onlineKeys(uid)), null, deleteProfile = true)
+            withTimeoutOrNull(60_000) { Tasks.whenAll(tasks).await(); true }
+                ?: return DeleteResult.Failed("No internet. Your account was not deleted. Please try again when you're online.")
             user.delete().await()
-            prefs.cloudUid = null
-            _linked.value = false
-            null
-        } catch (e: FirebaseAuthRecentLoginRequiredException) {
             signOut()
-            "Your online data is deleted. To delete the account too, sign in again and tap Delete account."
+            DeleteResult.Deleted
+        } catch (e: FirebaseAuthRecentLoginRequiredException) {
+            DeleteResult.SignInAgainFirst
+        } catch (e: Exception) {
+            Log.e("JebKhata", "Delete failed", e)
+            DeleteResult.Failed(friendlyMessage(e))
         }
     }
 
@@ -231,7 +214,7 @@ class CloudSync(private val prefs: Prefs) {
             is FirebaseAuthRecentLoginRequiredException -> "For safety, sign out and sign in again, then try once more."
             is FirebaseAuthWeakPasswordException -> "Use a password with at least 6 characters."
             is FirebaseAuthUserCollisionException -> "An account with this email already exists. Sign in instead."
-            is FirebaseAuthInvalidUserException -> "No account found with this email. Tap \"Create an account\"."
+            is FirebaseAuthInvalidUserException -> "No account found with this email. Tap \"Sign up\" to create one."
             is FirebaseAuthInvalidCredentialsException ->
                 if (e.errorCode == "ERROR_INVALID_EMAIL") "That email address doesn't look right." else "Wrong email or password."
             is FirebaseTooManyRequestsException -> "Too many tries. Please wait a few minutes and try again."

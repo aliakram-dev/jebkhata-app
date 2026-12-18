@@ -265,6 +265,19 @@ class Db(context: Context) : SQLiteOpenHelper(context, "jebkhata.db", null, VERS
         }
     }
 
+    /** Deletes everything and puts back the starting categories and accounts, like a fresh install. */
+    fun resetAll() {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            listOf("txn", "udhaar", "person", "category", "account").forEach { db.delete(it, null, null) }
+            seed(db)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     // ---------- Helpers ----------
 
     private fun upsert(table: String, id: Long, v: ContentValues): Long {

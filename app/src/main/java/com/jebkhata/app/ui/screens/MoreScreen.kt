@@ -81,22 +81,17 @@ fun MoreScreen() {
 
         repo.cloud?.let { cloud ->
             val user by cloud.user.collectAsState()
-            val linked by cloud.linked.collectAsState()
+            val waiting by cloud.waiting.collectAsState()
             SectionLabel("ACCOUNT")
             AppCard {
                 ValueRow(
-                    label = user?.email?.ifBlank { null } ?: if (user != null) "Your account" else "Sign in",
-                    value = when {
-                        user == null -> "Off"
-                        linked -> "Saved online"
-                        else -> "Not connected"
-                    },
+                    label = user?.email?.ifBlank { null } ?: "Your account",
+                    value = if (waiting) "Waiting for internet" else "Saved online",
                     onClick = { nav.go(Screen.Account) },
                 )
             }
             Text(
-                if (linked) "Your data is also saved in your account. On a new phone, sign in to get it back."
-                else "Sign in with Google or email to keep a copy online, so a new phone gets your history back.",
+                "Your data is saved in your account. On a new phone, sign in to get it back.",
                 style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(6.dp),
             )
         }

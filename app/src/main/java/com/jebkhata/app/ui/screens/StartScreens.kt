@@ -21,55 +21,78 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Backspace
+import android.widget.Toast
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.jebkhata.app.data.Repository
 import com.jebkhata.app.domain.Money
 import com.jebkhata.app.ui.AppLogo
 import com.jebkhata.app.ui.LocalRepo
 import com.jebkhata.app.ui.components.PrimaryButton
 import com.jebkhata.app.ui.theme.C
+import kotlinx.coroutines.launch
 
-/** First launch: the user's name (for statements) and, if they like, the money they have now. */
+/**
+ * After signing up (or on a build without accounts): the user's name for statements and,
+ * if they like, the money they have now.
+ */
 @Composable
-fun OnboardingScreen(onDone: () -> Unit) {
+fun ProfileSetupScreen() {
     val repo = LocalRepo.current
-    var name by rememberSaveable { mutableStateOf("") }
+    val user = repo.cloud?.user?.collectAsState()?.value
+    val data by repo.data.collectAsState()
+    val scope = rememberCoroutineScope()
+    var name by rememberSaveable { mutableStateOf(repo.prefs.userName.ifBlank { user?.name.orEmpty() }.take(40)) }
     var money by rememberSaveable { mutableStateOf("") }
+    var note by remember { mutableStateOf<String?>(null) }
     val parsed = Money.parse(money)
     val moneyOk = money.isBlank() || parsed != null
-    var signingIn by rememberSaveable { mutableStateOf(false) }
+    // Only ask for starting money when there are no entries yet, so it is never added twice.
+    val askMoney = data.txns.isEmpty()
 
-    // A new or reset phone: sign in first to bring the data back.
-    if (signingIn) {
-        Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
-            AccountScreen(onBack = { signingIn = false }, onRestored = onDone)
-        }
-        return
-    }
-
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp)) {
-        Spacer(Modifier.height(48.dp))
+    Column(
+        Modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .imePadding()
+            .verticalScroll(rememberScrollState())
+            .padding(24.dp),
+    ) {
+        Spacer(Modifier.height(24.dp))
         AppLogo(size = 72.dp)
         Spacer(Modifier.height(20.dp))
-        Text("Welcome to JebKhata", style = MaterialTheme.typography.headlineMedium)
+        Text(
+            if (user != null) "Set up your profile" else "Welcome to JebKhata",
+            style = MaterialTheme.typography.headlineMedium,
+            modifier = Modifier.testTag("profileTitle"),
+        )
         Spacer(Modifier.height(8.dp))
         Text(
             "Track your spending and your udhaar in one place. Lending to friends is not spending, so the app keeps them apart.",
@@ -81,29 +104,123 @@ fun OnboardingScreen(onDone: () -> Unit) {
             label = { Text("Your name") },
             supportingText = { Text("Shows on statements you share, like \"Ahmed will give Ali Rs 2,000\".") },
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words),
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().testTag("name"),
         )
-        Spacer(Modifier.height(12.dp))
-        OutlinedTextField(
-            value = money, onValueChange = { money = it.filter { c -> c.isDigit() || c == ',' } }, singleLine = true,
-            label = { Text("Money you have now (optional)") },
-            prefix = { Text("Rs ") },
-            isError = !moneyOk,
-            supportingText = { Text("Cash plus wallet. You can skip this.") },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Spacer(Modifier.height(28.dp))
-        PrimaryButton("Start", enabled = name.isNotBlank() && moneyOk, onClick = {
-            repo.finishSetup(name.trim(), parsed)
-            onDone()
-        })
-        if (repo.cloud != null) {
+        if (askMoney) {
             Spacer(Modifier.height(12.dp))
-            TextButton(onClick = { signingIn = true }, modifier = Modifier.fillMaxWidth()) {
-                Text("Already use JebKhata? Sign in to get your data back")
+            OutlinedTextField(
+                value = money, onValueChange = { money = it.filter { c -> c.isDigit() || c == ',' }.take(15) }, singleLine = true,
+                label = { Text("Money you have now (optional)") },
+                prefix = { Text("Rs ") },
+                isError = !moneyOk,
+                supportingText = { Text("Cash plus wallet. You can skip this.") },
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                modifier = Modifier.fillMaxWidth().testTag("money"),
+            )
+        }
+        Spacer(Modifier.height(28.dp))
+        PrimaryButton("Start using JebKhata", enabled = name.isNotBlank() && moneyOk, onClick = {
+            repo.finishSetup(name.trim(), if (askMoney) parsed else null)
+        })
+        if (user != null) {
+            Spacer(Modifier.height(12.dp))
+            note?.let { Text(it, color = C.loss, style = MaterialTheme.typography.bodyMedium) }
+            TextButton(
+                onClick = {
+                    scope.launch {
+                        if (repo.signOut() == Repository.SignOutResult.NotSaved) {
+                            note = "Not everything is saved online yet. Check your internet and try again."
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text("Signed in as ${user.email.ifBlank { "your account" }} · Use another account", textAlign = TextAlign.Center)
             }
         }
+    }
+}
+
+/**
+ * Right after signing in: makes the phone's data belong to the account (downloads it on a new phone,
+ * clears another account's data). Asks which copy to keep only for data from before accounts existed.
+ */
+@Composable
+fun LinkingScreen() {
+    val repo = LocalRepo.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val uid = repo.cloud?.user?.collectAsState()?.value?.uid
+    var attempt by remember { mutableIntStateOf(0) }
+    var busy by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var askWhich by remember { mutableStateOf(false) }
+
+    fun handle(result: Repository.LinkResult) {
+        when (result) {
+            is Repository.LinkResult.Linked ->
+                if (result.restored) Toast.makeText(context, "Welcome back! Your data is on this phone.", Toast.LENGTH_LONG).show()
+            Repository.LinkResult.NeedsChoice -> askWhich = true
+            is Repository.LinkResult.Failed -> error = result.message
+        }
+        busy = false
+    }
+
+    LaunchedEffect(uid, attempt) {
+        busy = true
+        error = null
+        handle(repo.linkAfterSignIn())
+    }
+
+    Column(
+        Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        AppLogo(size = 72.dp)
+        Spacer(Modifier.height(24.dp))
+        if (busy) {
+            CircularProgressIndicator(Modifier.size(28.dp), color = C.brand, strokeWidth = 3.dp)
+            Spacer(Modifier.height(16.dp))
+            CenteredNote("Getting your account ready…")
+        }
+        error?.let {
+            CenteredNote(it, C.loss)
+            Spacer(Modifier.height(20.dp))
+            PrimaryButton("Try again", onClick = { attempt++ })
+            TextButton(onClick = { scope.launch { repo.signOut(force = true) } }, modifier = Modifier.padding(top = 8.dp)) {
+                Text("Use another account")
+            }
+        }
+    }
+
+    if (askWhich) {
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text("Which data should we keep?") },
+            text = {
+                Text(
+                    "This phone has entries from before you had an account, and your account has entries too. Pick one to keep.\n\n" +
+                        "Keep account data: this phone's entries are replaced by the ones in your account.\n\n" +
+                        "Keep this phone's data: your account is replaced by what's on this phone."
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    askWhich = false
+                    busy = true
+                    scope.launch { handle(repo.resolveLink(keepOnline = true)) }
+                }) { Text("Keep account data") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    askWhich = false
+                    busy = true
+                    scope.launch { handle(repo.resolveLink(keepOnline = false)) }
+                }) { Text("Keep this phone's data") }
+            },
+            containerColor = C.card,
+        )
     }
 }
 

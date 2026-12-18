@@ -62,12 +62,14 @@ import com.jebkhata.app.data.Repository
 import com.jebkhata.app.ui.screens.AccountScreen
 import com.jebkhata.app.ui.screens.AccountsScreen
 import com.jebkhata.app.ui.screens.AddEntryScreen
+import com.jebkhata.app.ui.screens.AuthScreen
 import com.jebkhata.app.ui.screens.BudgetsScreen
 import com.jebkhata.app.ui.screens.CategoriesScreen
 import com.jebkhata.app.ui.screens.HomeScreen
+import com.jebkhata.app.ui.screens.LinkingScreen
 import com.jebkhata.app.ui.screens.LockScreen
 import com.jebkhata.app.ui.screens.MoreScreen
-import com.jebkhata.app.ui.screens.OnboardingScreen
+import com.jebkhata.app.ui.screens.ProfileSetupScreen
 import com.jebkhata.app.ui.screens.PersonScreen
 import com.jebkhata.app.ui.screens.SearchScreen
 import com.jebkhata.app.ui.screens.StatementScreen
@@ -82,12 +84,20 @@ fun AppRoot(repo: Repository, locked: Boolean, onUnlocked: () -> Unit) {
     JebKhataTheme {
         val nav = remember { Navigator() }
         val loaded by repo.loaded.collectAsState()
-        var setupDone by remember { mutableStateOf(repo.prefs.setupDone) }
+        val setupDone by repo.setupDone.collectAsState()
+        val owner by repo.owner.collectAsState()
+        val cloud = repo.cloud
+        val user = cloud?.user?.collectAsState()?.value
+        // Signed out: start again from Home next time, with nothing left open.
+        LaunchedEffect(user == null) { if (user == null) nav.reset() }
         CompositionLocalProvider(LocalRepo provides repo, LocalNav provides nav) {
             Box(Modifier.fillMaxSize().background(C.bg)) {
                 when {
                     !loaded -> Unit
-                    !setupDone -> OnboardingScreen(onDone = { setupDone = true })
+                    // With accounts on: sign up or log in first, then the account is linked, then the profile.
+                    cloud != null && user == null -> AuthScreen(cloud)
+                    cloud != null && user != null && user.uid != owner -> LinkingScreen()
+                    !setupDone -> ProfileSetupScreen()
                     locked -> LockScreen(onUnlocked = onUnlocked)
                     else -> {
                         BackHandler(enabled = nav.canGoBack) { nav.back() }
@@ -110,7 +120,7 @@ fun AppRoot(repo: Repository, locked: Boolean, onUnlocked: () -> Unit) {
                                     Screen.Search -> SearchScreen()
                                     Screen.Categories -> CategoriesScreen()
                                     Screen.Accounts -> AccountsScreen()
-                                    Screen.Account -> AccountScreen(onBack = { nav.back() }, onRestored = { nav.openTab(Tab.HOME) })
+                                    Screen.Account -> AccountScreen(onBack = { nav.back() })
                                 }
                             }
                         }

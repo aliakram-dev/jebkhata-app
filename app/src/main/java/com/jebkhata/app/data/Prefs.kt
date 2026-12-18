@@ -16,7 +16,7 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("setup_done", false)
         set(value) = sp.edit().putBoolean("setup_done", value).apply()
 
-    /** The account this phone's data is linked to, or null. Changes are copied online only when linked. */
+    /** The account this phone's data belongs to, or null. Changes are copied online only to that account. */
     var cloudUid: String?
         get() = sp.getString("cloud_uid", null)
         set(value) = sp.edit().apply { if (value == null) remove("cloud_uid") else putString("cloud_uid", value) }.apply()
@@ -25,6 +25,15 @@ class Prefs(context: Context) {
     var cloudLastSaved: Long
         get() = sp.getLong("cloud_last_saved", 0)
         set(value) = sp.edit().putLong("cloud_last_saved", value).apply()
+
+    /** Forgets everything about the person using the app: name, setup, PIN and account. Used on sign-out. */
+    fun clearUserData() {
+        sp.edit()
+            .remove("user_name").remove("setup_done")
+            .remove("pin_salt").remove("pin_hash")
+            .remove("cloud_uid").remove("cloud_last_saved")
+            .apply()
+    }
 
     val hasPin: Boolean get() = sp.contains("pin_hash")
 
