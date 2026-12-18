@@ -48,17 +48,17 @@ class FirstLaunchScreenTest {
     @Test
     fun firstScreenOffersGoogleAndEmail() {
         start()
-        compose.onNodeWithText("Create your account").assertIsDisplayed()
-        if (GoogleSignIn.available) compose.onNodeWithText("Sign up with Google").assertIsDisplayed()
-        compose.onNodeWithTag("email").assertIsDisplayed()
-        compose.onNodeWithTag("password").assertIsDisplayed()
+        compose.onNodeWithText("Create your account").performScrollTo().assertIsDisplayed()
+        if (GoogleSignIn.available) compose.onNodeWithText("Sign up with Google").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("email").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("password").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Sign up with email").performScrollTo().assertIsNotEnabled()
         compose.onNodeWithText("Already have an account? Sign in").performScrollTo().assertIsDisplayed()
 
         // Switch to signing in.
-        compose.onNodeWithTag("switchMode").performClick()
-        compose.onNodeWithText("Welcome back").assertIsDisplayed()
-        if (GoogleSignIn.available) compose.onNodeWithText("Sign in with Google").assertIsDisplayed()
+        compose.onNodeWithTag("switchMode").performScrollTo().performClick()
+        compose.onNodeWithText("Welcome back").performScrollTo().assertIsDisplayed()
+        if (GoogleSignIn.available) compose.onNodeWithText("Sign in with Google").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Forgot password?").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Don't have an account? Sign up").performScrollTo().assertIsDisplayed()
     }
@@ -70,7 +70,7 @@ class FirstLaunchScreenTest {
         compose.onNodeWithTag("password").performTextInput("secret1")
         compose.onNodeWithTag("confirm").performTextInput("secret2")
         compose.onNodeWithText("Sign up with email").performScrollTo().assertIsNotEnabled()
-        compose.onNodeWithText("The passwords don't match.").assertIsDisplayed()
+        compose.onNodeWithText("The passwords don't match.").performScrollTo().assertIsDisplayed()
     }
 
     @Test
@@ -79,7 +79,7 @@ class FirstLaunchScreenTest {
         signUpWithEmail("a@test.com")
 
         // Profile: name and optional money.
-        compose.onNodeWithText("Set up your profile").assertIsDisplayed()
+        compose.onNodeWithText("Set up your profile").performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Start using JebKhata").performScrollTo().assertIsNotEnabled()
         compose.onNodeWithTag("name").performTextInput("Ali")
         compose.onNodeWithTag("money").performTextInput("200")
@@ -92,13 +92,13 @@ class FirstLaunchScreenTest {
         // Sign out: back to the first screen, phone cleared.
         runBlocking { repo.signOut() }
         compose.waitForIdle()
-        compose.onNodeWithText("Create your account").assertIsDisplayed()
+        compose.onNodeWithText("Create your account").performScrollTo().assertIsDisplayed()
         assertTrue(repo.data.value.txns.isEmpty())
 
         // Another account: empty profile, no Rs 200 anywhere.
         signUpWithEmail("b@test.com")
-        compose.onNodeWithText("Set up your profile").assertIsDisplayed()
-        compose.onNodeWithTag("money").assertIsDisplayed()
+        compose.onNodeWithText("Set up your profile").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithTag("money").performScrollTo().assertIsDisplayed()
         assertTrue(repo.data.value.txns.isEmpty())
         assertTrue(cloud.online.getValue(cloud.uidOf("b@test.com")).first.txns.isEmpty())
         assertEquals("", repo.prefs.userName)
@@ -115,7 +115,7 @@ class FirstLaunchScreenTest {
         runBlocking { repo.signOut() }
         compose.waitForIdle()
 
-        compose.onNodeWithTag("switchMode").performClick()
+        compose.onNodeWithTag("switchMode").performScrollTo().performClick()
         compose.onNodeWithTag("email").performTextInput("a@test.com")
         compose.onNodeWithTag("password").performTextInput("secret1")
         compose.onNodeWithText("Sign in").performScrollTo().performClick()
@@ -129,12 +129,12 @@ class FirstLaunchScreenTest {
     fun wrongPasswordShowsAMessageAndStaysOnTheScreen() {
         cloud.accounts["a@test.com"] = cloud.uidOf("a@test.com") to "secret1"
         start()
-        compose.onNodeWithTag("switchMode").performClick()
+        compose.onNodeWithTag("switchMode").performScrollTo().performClick()
         compose.onNodeWithTag("email").performTextInput("a@test.com")
         compose.onNodeWithTag("password").performTextInput("wrong12")
         compose.onNodeWithText("Sign in").performScrollTo().performClick()
         compose.waitForIdle()
-        compose.onNodeWithText("Welcome back").assertIsDisplayed()
+        compose.onNodeWithText("Welcome back").performScrollTo().assertIsDisplayed()
         assertEquals(null, cloud.user.value)
     }
 

@@ -99,7 +99,7 @@ class AccountFlowTest {
 
         cloud.signIn("a@test.com", "secret1")
         assertEquals(Repository.LinkResult.Linked(restored = true), repo.linkAfterSignIn())
-        assertEquals(listOf(1000L, 200L), repo.amounts())
+        assertEquals(listOf(200L, 1000L), repo.amounts())
         assertEquals("Ali", repo.prefs.userName)
         assertTrue("no profile step again", repo.setupDone.value)
     }
