@@ -1,0 +1,58 @@
+# JebKhata
+
+A pocket money and udhaar tracker for Android. It keeps spending and udhaar (money lent to or borrowed from friends) apart, so your spending numbers stay honest, and it makes clean udhaar statements you can send on WhatsApp.
+
+"JebKhata" is a working name. Change `app_name`, the `appLabel` placeholder in `app/build.gradle.kts` and the statement footer in `domain/Statement.kt` to rename it.
+
+## What it does
+
+- **Home:** spendable money for the month, a reminder for the most urgent udhaar, and every entry grouped by day.
+- **Add entry:** expense, income or udhaar. The amount box accepts sums like `250+150-50`.
+- **Udhaar:** net udhaar, who owes you and whom you owe. Oldest unpaid comes first. Filters for They owe, I owe and Due this week.
+- **Person page:** balance, totals, every entry with the running balance, due date, WhatsApp reminder, and write off.
+- **Share statement:** a clean image or PDF, with or without reasons and running balance, sent through WhatsApp.
+- **Stats and Budgets:** spending by category, monthly limits with warnings at 90% and over.
+- **More:** your name, categories, accounts (Cash, Bank, JazzCash, Easypaisa), PIN lock, backup and restore.
+
+Everything is stored on the phone only, in SQLite. No account, no internet, no ads.
+
+## Balance rules
+
+```
+net(person)  = you gave - you got - written off     (positive: they owe you)
+spendable    = all income - all spending - sum of net(person)
+```
+
+- Lending is not spending, but it lowers spendable until the money comes back.
+- Borrowing is not income, but it raises spendable until you pay back.
+- Writing off udhaar adds a "Lost udhaar" expense of the same amount. Spendable stays the same (the cash already left) and spending goes up.
+- Balances are always worked out from entries, never stored, so they can't drift.
+
+All of this lives in `app/src/main/java/com/jebkhata/app/domain/Ledger.kt`, with tests in `app/src/test`.
+
+## Build and install
+
+You don't need Android Studio. GitHub builds the APK:
+
+1. Push this folder to a GitHub repository.
+2. The **Build APK** workflow runs the tests and builds the app. The APK is under the run's Artifacts.
+3. To get a download link for your phone, push a tag: `git tag v1.0.0 && git push --tags`. The APK is then attached to a GitHub Release.
+4. On the phone, open the release page, download the APK and allow "Install unknown apps" for your browser when Android asks.
+
+With Android Studio or the Android SDK installed you can also run `./gradlew assembleRelease`.
+
+### Signing
+
+The repo includes a fixed signing key (`app/jebkhata-dev.keystore`, password `jebkhata`) so every build from GitHub has the same signature and a new version installs over the old one without losing data. This is fine for a personal app, but anyone with the repo can sign as you. Make your own private key and keep it out of the repo before publishing on the Play Store.
+
+## Project layout
+
+```
+app/src/main/java/com/jebkhata/app/
+  domain/   models, money and date formatting, balance rules, statement text (plain Kotlin, tested)
+  data/     SQLite storage, settings, backup
+  share/    statement image and PDF, WhatsApp sharing
+  ui/       Compose screens, components and theme
+```
+
+Kotlin 2.0, Jetpack Compose with Material 3, min Android 8.0 (API 26).

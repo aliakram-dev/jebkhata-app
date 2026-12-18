@@ -1,0 +1,173 @@
+package com.jebkhata.app.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AccountBalanceWallet
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.PieChart
+import androidx.compose.material.icons.outlined.AccountBalanceWallet
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.MoreHoriz
+import androidx.compose.material.icons.outlined.PeopleOutline
+import androidx.compose.material.icons.outlined.PieChart
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.jebkhata.app.data.Repository
+import com.jebkhata.app.ui.screens.AccountsScreen
+import com.jebkhata.app.ui.screens.AddEntryScreen
+import com.jebkhata.app.ui.screens.BudgetsScreen
+import com.jebkhata.app.ui.screens.CategoriesScreen
+import com.jebkhata.app.ui.screens.HomeScreen
+import com.jebkhata.app.ui.screens.LockScreen
+import com.jebkhata.app.ui.screens.MoreScreen
+import com.jebkhata.app.ui.screens.OnboardingScreen
+import com.jebkhata.app.ui.screens.PersonScreen
+import com.jebkhata.app.ui.screens.SearchScreen
+import com.jebkhata.app.ui.screens.StatementScreen
+import com.jebkhata.app.ui.screens.StatsScreen
+import com.jebkhata.app.ui.screens.UdhaarScreen
+import com.jebkhata.app.ui.theme.C
+import com.jebkhata.app.ui.theme.JebKhataTheme
+import kotlinx.coroutines.delay
+
+@Composable
+fun AppRoot(repo: Repository, locked: Boolean, onUnlocked: () -> Unit) {
+    JebKhataTheme {
+        val nav = remember { Navigator() }
+        val loaded by repo.loaded.collectAsState()
+        var setupDone by remember { mutableStateOf(repo.prefs.setupDone) }
+        CompositionLocalProvider(LocalRepo provides repo, LocalNav provides nav) {
+            Box(Modifier.fillMaxSize().background(C.bg)) {
+                when {
+                    !loaded -> Unit
+                    !setupDone -> OnboardingScreen(onDone = { setupDone = true })
+                    locked -> LockScreen(onUnlocked = onUnlocked)
+                    else -> {
+                        BackHandler(enabled = nav.canGoBack) { nav.back() }
+                        Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
+                            when (val s = nav.current) {
+                                Screen.Main -> MainTabs(nav)
+                                is Screen.AddEntry -> AddEntryScreen(s)
+                                is Screen.PersonPage -> PersonScreen(s.personId)
+                                is Screen.Statement -> StatementScreen(s.personId)
+                                Screen.Search -> SearchScreen()
+                                Screen.Categories -> CategoriesScreen()
+                                Screen.Accounts -> AccountsScreen()
+                            }
+                        }
+                    }
+                }
+                ErrorBar(repo, Modifier.align(Alignment.BottomCenter))
+            }
+        }
+    }
+}
+
+/** Shows a short message when a save fails, then hides it. */
+@Composable
+private fun ErrorBar(repo: Repository, modifier: Modifier) {
+    val error by repo.error.collectAsState()
+    val msg = error ?: return
+    LaunchedEffect(msg) {
+        delay(3500)
+        repo.clearError()
+    }
+    Snackbar(modifier.navigationBarsPadding().padding(16.dp)) { Text(msg, color = Color.White) }
+}
+
+@Composable
+private fun MainTabs(nav: Navigator) {
+    Column(Modifier.fillMaxSize()) {
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            when (nav.tab) {
+                Tab.HOME -> HomeScreen()
+                Tab.UDHAAR -> UdhaarScreen()
+                Tab.STATS -> StatsScreen()
+                Tab.BUDGETS -> BudgetsScreen()
+                Tab.MORE -> MoreScreen()
+            }
+        }
+        BottomBar(nav.tab) { nav.tab = it }
+    }
+}
+
+@Composable
+private fun BottomBar(selected: Tab, onSelect: (Tab) -> Unit) {
+    Surface(color = C.card) {
+        Column {
+            HorizontalDivider(color = C.line)
+            Row(Modifier.fillMaxWidth().height(68.dp)) {
+                Tab.entries.forEach { tab ->
+                    val on = tab == selected
+                    val icon = when (tab) {
+                        Tab.HOME -> if (on) Icons.Filled.Home else Icons.Outlined.Home
+                        Tab.UDHAAR -> if (on) Icons.Filled.People else Icons.Outlined.PeopleOutline
+                        Tab.STATS -> if (on) Icons.Filled.PieChart else Icons.Outlined.PieChart
+                        Tab.BUDGETS -> if (on) Icons.Filled.AccountBalanceWallet else Icons.Outlined.AccountBalanceWallet
+                        Tab.MORE -> if (on) Icons.Filled.MoreHoriz else Icons.Outlined.MoreHoriz
+                    }
+                    Column(
+                        Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .selectable(selected = on, role = Role.Tab, onClick = { onSelect(tab) })
+                            .padding(top = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Box(
+                            Modifier
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(if (on) C.brandSoft else Color.Transparent)
+                                .padding(horizontal = 16.dp, vertical = 4.dp),
+                        ) {
+                            Icon(icon, contentDescription = null, tint = if (on) C.brand else C.muted, modifier = Modifier.size(24.dp))
+                        }
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            tab.label, fontSize = 13.sp,
+                            fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (on) C.brand else C.muted,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
