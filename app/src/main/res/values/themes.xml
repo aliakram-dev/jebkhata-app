@@ -6,4 +6,12 @@
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
+
+    <!-- Shown by Android the moment the app opens: plain brand green, no icon.
+         The logo then draws itself on the same green (see ui/Intro.kt), so there is no jump. -->
+    <style name="Theme.JebKhata.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/brand</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/splash_blank</item>
+        <item name="postSplashScreenTheme">@style/Theme.JebKhata</item>
+    </style>
 </resources>

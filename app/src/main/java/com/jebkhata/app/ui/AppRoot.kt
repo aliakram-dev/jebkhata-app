@@ -1,6 +1,15 @@
 package com.jebkhata.app.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -83,15 +92,26 @@ fun AppRoot(repo: Repository, locked: Boolean, onUnlocked: () -> Unit) {
                     else -> {
                         BackHandler(enabled = nav.canGoBack) { nav.back() }
                         Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
-                            when (val s = nav.current) {
-                                Screen.Main -> MainTabs(nav)
-                                is Screen.AddEntry -> AddEntryScreen(s)
-                                is Screen.PersonPage -> PersonScreen(s.personId)
-                                is Screen.Statement -> StatementScreen(s.personId)
-                                Screen.Search -> SearchScreen()
-                                Screen.Categories -> CategoriesScreen()
-                                Screen.Accounts -> AccountsScreen()
-                                Screen.Account -> AccountScreen(onBack = { nav.back() }, onRestored = { nav.openTab(Tab.HOME) })
+                            AnimatedContent(
+                                targetState = nav.current,
+                                transitionSpec = {
+                                    // Opening a screen slides it in from the right; going back slides the other way.
+                                    val dir = if (nav.forward) 1 else -1
+                                    (slideInHorizontally(tween(280, easing = FastOutSlowInEasing)) { w -> dir * w / 5 } + fadeIn(tween(220)))
+                                        .togetherWith(slideOutHorizontally(tween(280, easing = FastOutSlowInEasing)) { w -> -dir * w / 10 } + fadeOut(tween(160)))
+                                },
+                                label = "screens",
+                            ) { s ->
+                                when (s) {
+                                    Screen.Main -> MainTabs(nav)
+                                    is Screen.AddEntry -> AddEntryScreen(s)
+                                    is Screen.PersonPage -> PersonScreen(s.personId)
+                                    is Screen.Statement -> StatementScreen(s.personId)
+                                    Screen.Search -> SearchScreen()
+                                    Screen.Categories -> CategoriesScreen()
+                                    Screen.Accounts -> AccountsScreen()
+                                    Screen.Account -> AccountScreen(onBack = { nav.back() }, onRestored = { nav.openTab(Tab.HOME) })
+                                }
                             }
                         }
                     }
@@ -117,8 +137,8 @@ private fun ErrorBar(repo: Repository, modifier: Modifier) {
 @Composable
 private fun MainTabs(nav: Navigator) {
     Column(Modifier.fillMaxSize()) {
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            when (nav.tab) {
+        Crossfade(nav.tab, Modifier.weight(1f).fillMaxWidth(), animationSpec = tween(180), label = "tabs") { tab ->
+            when (tab) {
                 Tab.HOME -> HomeScreen()
                 Tab.UDHAAR -> UdhaarScreen()
                 Tab.STATS -> StatsScreen()

@@ -40,20 +40,26 @@ class Navigator {
     var tab by mutableStateOf(Tab.HOME)
     /** Month shown on Home and Stats, shared so switching tabs keeps it. */
     var month by mutableStateOf(YearMonth.now())
+    /** True when the last move opened a screen, false when it went back. Sets the slide direction. */
+    var forward by mutableStateOf(true)
+        private set
 
     val current: Screen get() = stack.last()
     val canGoBack: Boolean get() = stack.size > 1 || tab != Tab.HOME
 
     fun go(screen: Screen) {
+        forward = true
         stack.add(screen)
     }
 
     fun back() {
+        forward = false
         if (stack.size > 1) stack.removeAt(stack.lastIndex) else tab = Tab.HOME
     }
 
     /** Goes back to the tabs and opens [tab]. */
     fun openTab(tab: Tab) {
+        forward = false
         while (stack.size > 1) stack.removeAt(stack.lastIndex)
         this.tab = tab
     }
