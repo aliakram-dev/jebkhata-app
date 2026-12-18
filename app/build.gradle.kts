@@ -30,8 +30,8 @@ android {
         applicationId = "com.jebkhata.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "1.1.0-beta.2"
+        versionCode = 4
+        versionName = "1.1.0-beta.3"
         manifestPlaceholders["appLabel"] = "JebKhata"
         buildConfigField("boolean", "FIREBASE_ENABLED", firebaseEnabled.toString())
         buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"${googleWebClientId()}\"")

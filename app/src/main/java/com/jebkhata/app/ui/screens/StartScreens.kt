@@ -42,6 +42,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jebkhata.app.domain.Money
+import com.jebkhata.app.ui.AppLogo
 import com.jebkhata.app.ui.LocalRepo
 import com.jebkhata.app.ui.components.PrimaryButton
 import com.jebkhata.app.ui.theme.C
@@ -66,9 +67,7 @@ fun OnboardingScreen(onDone: () -> Unit) {
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp)) {
         Spacer(Modifier.height(48.dp))
-        Box(Modifier.size(64.dp).clip(CircleShape).background(C.brand), contentAlignment = Alignment.Center) {
-            Text("JK", color = androidx.compose.ui.graphics.Color.White, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-        }
+        AppLogo(size = 72.dp)
         Spacer(Modifier.height(20.dp))
         Text("Welcome to JebKhata", style = MaterialTheme.typography.headlineMedium)
         Spacer(Modifier.height(8.dp))
@@ -124,6 +123,8 @@ fun LockScreen(onUnlocked: () -> Unit) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
+        AppLogo(size = 64.dp)
+        Spacer(Modifier.height(20.dp))
         Text("Enter your PIN", style = MaterialTheme.typography.headlineSmall)
         Spacer(Modifier.height(20.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
