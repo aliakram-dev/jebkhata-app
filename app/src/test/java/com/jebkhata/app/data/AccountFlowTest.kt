@@ -24,7 +24,7 @@ import java.time.LocalDate
  * The first test is the exact bug that was reported: a new account saw the old account's income.
  */
 @RunWith(AndroidJUnit4::class)
-@Config(sdk = [34], application = Application::class)
+@Config(sdk = [35], application = Application::class)
 class AccountFlowTest {
     private val context = ApplicationProvider.getApplicationContext<Application>()
     private val cloud = FakeCloud()

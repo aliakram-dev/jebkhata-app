@@ -28,7 +28,7 @@ import org.robolectric.annotation.Config
 
 /** The real screens on a simulated phone, with a fake Firebase: first launch, sign up, profile, sign out. */
 @RunWith(AndroidJUnit4::class)
-@Config(sdk = [34], application = Application::class)
+@Config(sdk = [35], application = Application::class)
 class FirstLaunchScreenTest {
     @get:Rule val compose = createComposeRule()
 
