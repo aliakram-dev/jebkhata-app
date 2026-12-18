@@ -10,8 +10,11 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -22,6 +25,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -50,6 +54,15 @@ fun OnboardingScreen(onDone: () -> Unit) {
     var money by rememberSaveable { mutableStateOf("") }
     val parsed = Money.parse(money)
     val moneyOk = money.isBlank() || parsed != null
+    var signingIn by rememberSaveable { mutableStateOf(false) }
+
+    // A new or reset phone: sign in first to bring the data back.
+    if (signingIn) {
+        Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
+            AccountScreen(onBack = { signingIn = false }, onRestored = onDone)
+        }
+        return
+    }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp)) {
         Spacer(Modifier.height(48.dp))
@@ -86,6 +99,12 @@ fun OnboardingScreen(onDone: () -> Unit) {
             repo.finishSetup(name.trim(), parsed)
             onDone()
         })
+        if (repo.cloud != null) {
+            Spacer(Modifier.height(12.dp))
+            TextButton(onClick = { signingIn = true }, modifier = Modifier.fillMaxWidth()) {
+                Text("Already use JebKhata? Sign in to get your data back")
+            }
+        }
     }
 }
 

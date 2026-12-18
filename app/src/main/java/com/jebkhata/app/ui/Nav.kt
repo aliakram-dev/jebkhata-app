@@ -28,6 +28,7 @@ sealed interface Screen {
     data object Search : Screen
     data object Categories : Screen
     data object Accounts : Screen
+    data object Account : Screen
 }
 
 /**

@@ -50,6 +50,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.jebkhata.app.data.Repository
+import com.jebkhata.app.ui.screens.AccountScreen
 import com.jebkhata.app.ui.screens.AccountsScreen
 import com.jebkhata.app.ui.screens.AddEntryScreen
 import com.jebkhata.app.ui.screens.BudgetsScreen
@@ -90,6 +91,7 @@ fun AppRoot(repo: Repository, locked: Boolean, onUnlocked: () -> Unit) {
                                 Screen.Search -> SearchScreen()
                                 Screen.Categories -> CategoriesScreen()
                                 Screen.Accounts -> AccountsScreen()
+                                Screen.Account -> AccountScreen(onBack = { nav.back() }, onRestored = { nav.openTab(Tab.HOME) })
                             }
                         }
                     }

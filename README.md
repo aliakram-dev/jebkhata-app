@@ -14,7 +14,9 @@ A pocket money and udhaar tracker for Android. It keeps spending and udhaar (mon
 - **Stats and Budgets:** spending by category, monthly limits with warnings at 90% and over.
 - **More:** your name, categories, accounts (Cash, Bank, JazzCash, Easypaisa), PIN lock, backup and restore.
 
-Everything is stored on the phone only, in SQLite. No account, no internet, no ads.
+- **Account (optional):** sign in with Google or email + password to keep a copy of your data online. On a new phone, sign in and your history comes back.
+
+Everything is stored on the phone first, in SQLite, so the app works fully offline. No ads. An account is optional: without one, nothing leaves the phone.
 
 ## Balance rules
 
@@ -29,6 +31,24 @@ spendable    = all income - all spending - sum of net(person)
 - Balances are always worked out from entries, never stored, so they can't drift.
 
 All of this lives in `app/src/main/java/com/jebkhata/app/domain/Ledger.kt`, with tests in `app/src/test`.
+
+## Account and online copy
+
+Sign-in uses Firebase Authentication (Google and email + password). The online copy lives in Firestore under `users/{uid}`, one document per row, so each change sends only what changed. The code is in `data/CloudSync.kt` (Firebase), `data/CloudCodec.kt` (format and changes, tested) and `ui/screens/AccountScreen.kt`.
+
+- The phone's database stays the main copy. Changes are copied online in the background, and Firestore keeps them until the phone is online.
+- Signing in on a phone with no entries downloads the online copy. If both have entries, the app asks which one to keep.
+- Use one phone at a time. Two phones signed in to the same account don't merge their changes.
+- Signing out keeps the data on the phone. Deleting the account removes the online copy too.
+
+### Firebase setup
+
+1. Create a Firebase project. Turn on **Authentication** with Email/Password and Google.
+2. Create a **Firestore** database and paste the rules from `firestore.rules`.
+3. Add two Android apps: `com.jebkhata.app` and `com.jebkhata.app.debug`, both with the signing key's SHA-1 (`8C:8F:B6:77:D1:EF:FF:B8:11:FB:B2:17:BD:A2:17:3F:B8:15:93:32` for the included key).
+4. Download `google-services.json` into `app/`.
+
+Without `app/google-services.json` the app still builds, and the account feature is hidden.
 
 ## Build and install
 

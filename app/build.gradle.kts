@@ -4,6 +4,24 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+// Firebase settings live in app/google-services.json, downloaded from the Firebase console.
+// Without that file the app still builds and works, and the account (sign-in) feature is hidden.
+val googleServicesFile = file("google-services.json")
+val firebaseEnabled = googleServicesFile.exists()
+if (firebaseEnabled) apply(plugin = "com.google.gms.google-services")
+
+/** The "web" OAuth client id from google-services.json, needed for Sign in with Google. */
+@Suppress("UNCHECKED_CAST")
+fun googleWebClientId(): String {
+    if (!firebaseEnabled) return ""
+    val root = groovy.json.JsonSlurper().parse(googleServicesFile) as Map<String, Any?>
+    val clients = root["client"] as? List<Map<String, Any?>> ?: return ""
+    return clients
+        .flatMap { (it["oauth_client"] as? List<Map<String, Any?>>).orEmpty() }
+        .firstOrNull { (it["client_type"] as? Number)?.toInt() == 3 }
+        ?.get("client_id") as? String ?: ""
+}
+
 android {
     namespace = "com.jebkhata.app"
     compileSdk = 35
@@ -15,6 +33,8 @@ android {
         versionCode = 1
         versionName = "1.0.0"
         manifestPlaceholders["appLabel"] = "JebKhata"
+        buildConfigField("boolean", "FIREBASE_ENABLED", firebaseEnabled.toString())
+        buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"${googleWebClientId()}\"")
     }
 
     signingConfigs {
@@ -66,6 +86,16 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.icons.extended)
     implementation(libs.kotlinx.coroutines.android)
+
+    // Accounts and the online copy of the data.
+    implementation(platform(libs.firebase.bom))
+    implementation(libs.firebase.auth)
+    implementation(libs.firebase.firestore)
+    implementation(libs.kotlinx.coroutines.play.services)
+    // Sign in with Google through Android's Credential Manager.
+    implementation(libs.androidx.credentials)
+    implementation(libs.androidx.credentials.play.services)
+    implementation(libs.googleid)
 
     testImplementation(libs.junit)
     // Real org.json for unit tests (Android's copy only works on a phone).

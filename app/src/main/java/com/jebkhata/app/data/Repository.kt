@@ -1,6 +1,7 @@
 package com.jebkhata.app.data
 
 import android.content.Context
+import com.jebkhata.app.BuildConfig
 import com.jebkhata.app.domain.Account
 import com.jebkhata.app.domain.AppData
 import com.jebkhata.app.domain.Category
@@ -20,6 +21,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
 /**
@@ -29,6 +31,9 @@ import java.time.LocalDate
 class Repository(context: Context) {
     private val db = Db(context.applicationContext)
     val prefs = Prefs(context.applicationContext)
+
+    /** The account and online copy, or null when this build has no Firebase settings. */
+    val cloud: CloudSync? = if (BuildConfig.FIREBASE_ENABLED) CloudSync(prefs) else null
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val lock = Mutex()
@@ -48,7 +53,10 @@ class Repository(context: Context) {
         write { }
     }
 
-    /** Runs a database change in the background, then refreshes the screens. */
+    /**
+     * Runs a database change in the background, then refreshes the screens.
+     * When the phone is linked to an account, the change is also copied online.
+     */
     private fun write(after: (() -> Unit)? = null, block: Db.() -> Unit) {
         scope.launch {
             val ok = lock.withLock {
@@ -61,7 +69,10 @@ class Repository(context: Context) {
                     false
                 }
                 try {
+                    val before = _data.value
+                    val wasLoaded = _loaded.value
                     _data.value = db.loadAll()
+                    if (ok && wasLoaded) cloud?.push(before, _data.value)
                 } catch (e: Exception) {
                     android.util.Log.e("JebKhata", "Load failed", e)
                     _error.value = "Couldn't read your data."
@@ -147,9 +158,15 @@ class Repository(context: Context) {
 
     // ---------- Setup and backup ----------
 
+    /** Saves the user's name, here and online. */
+    fun setUserName(name: String) {
+        prefs.userName = name
+        cloud?.pushName(prefs.userName)
+    }
+
     /** First launch: saves the name and, if given, the money the user starts with. */
     fun finishSetup(name: String, startingMoney: Long?) {
-        prefs.userName = name
+        setUserName(name)
         if (startingMoney != null && startingMoney > 0) {
             write {
                 val all = loadAll()
@@ -177,5 +194,87 @@ class Repository(context: Context) {
             replaceAll(parsed.first)
             if (parsed.second.isNotBlank()) prefs.userName = parsed.second
         }
+    }
+
+    // ---------- Account and online copy ----------
+
+    sealed interface LinkResult {
+        /** This phone is now linked. [restored] is true when data came down from the account. */
+        data class Linked(val restored: Boolean) : LinkResult
+        /** Both this phone and the account have entries. The user must pick which to keep. */
+        data object NeedsChoice : LinkResult
+        data class Failed(val message: String) : LinkResult
+    }
+
+    /** True when the user has added anything of their own (the starting categories and accounts don't count). */
+    private fun AppData.hasOwnEntries() = txns.isNotEmpty() || udhaar.isNotEmpty() || people.isNotEmpty()
+
+    /** Online data fetched by [linkAfterSignIn], kept while the user picks which copy to keep. */
+    private var fetched: Pair<AppData, String>? = null
+
+    /**
+     * Call right after signing in. Links this phone to the account:
+     * - nothing online yet: this phone's data is uploaded;
+     * - nothing on this phone yet: the online data is downloaded (a new or reset phone);
+     * - both have entries: returns [LinkResult.NeedsChoice].
+     */
+    suspend fun linkAfterSignIn(): LinkResult = withContext(Dispatchers.IO) {
+        val c = cloud ?: return@withContext LinkResult.Failed("Sign-in isn't set up in this version of the app.")
+        try {
+            val online = c.download()
+            fetched = online
+            val local = _data.value
+            when {
+                online == null -> {
+                    c.uploadAll(local, prefs.userName)
+                    c.markLinked()
+                    LinkResult.Linked(restored = false)
+                }
+                !local.hasOwnEntries() -> {
+                    useOnline(online)
+                    c.markLinked()
+                    LinkResult.Linked(restored = true)
+                }
+                else -> LinkResult.NeedsChoice
+            }
+        } catch (e: Exception) {
+            android.util.Log.e("JebKhata", "Linking failed", e)
+            LinkResult.Failed(CloudSync.friendlyMessage(e))
+        }
+    }
+
+    /** The user's pick when both copies have entries: keep the online copy, or keep this phone's. */
+    suspend fun resolveLink(keepOnline: Boolean): LinkResult = withContext(Dispatchers.IO) {
+        val c = cloud ?: return@withContext LinkResult.Failed("Sign-in isn't set up in this version of the app.")
+        try {
+            if (keepOnline) {
+                val online = fetched ?: c.download()
+                if (online != null) useOnline(online)
+            } else {
+                c.uploadAll(_data.value, prefs.userName)
+            }
+            fetched = null
+            c.markLinked()
+            LinkResult.Linked(restored = keepOnline)
+        } catch (e: Exception) {
+            android.util.Log.e("JebKhata", "Linking failed", e)
+            LinkResult.Failed(CloudSync.friendlyMessage(e))
+        }
+    }
+
+    /** Replaces this phone's data with the online copy. Not copied back online, since it came from there. */
+    private suspend fun useOnline(online: Pair<AppData, String>) {
+        lock.withLock {
+            db.replaceAll(online.first)
+            if (online.second.isNotBlank()) prefs.userName = online.second
+            prefs.setupDone = true
+            _data.value = db.loadAll()
+        }
+    }
+
+    /** Signs out. The data stays on this phone. */
+    fun signOut() {
+        cloud?.signOut()
+        fetched = null
     }
 }

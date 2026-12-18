@@ -18,6 +18,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -78,6 +79,28 @@ fun MoreScreen() {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp)) {
         Text("More", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.padding(start = 6.dp, top = 20.dp, bottom = 4.dp))
 
+        repo.cloud?.let { cloud ->
+            val user by cloud.user.collectAsState()
+            val linked by cloud.linked.collectAsState()
+            SectionLabel("ACCOUNT")
+            AppCard {
+                ValueRow(
+                    label = user?.email?.ifBlank { null } ?: if (user != null) "Your account" else "Sign in",
+                    value = when {
+                        user == null -> "Off"
+                        linked -> "Saved online"
+                        else -> "Not connected"
+                    },
+                    onClick = { nav.go(Screen.Account) },
+                )
+            }
+            Text(
+                if (linked) "Your data is also saved in your account. On a new phone, sign in to get it back."
+                else "Sign in with Google or email to keep a copy online, so a new phone gets your history back.",
+                style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(6.dp),
+            )
+        }
+
         SectionLabel("YOU")
         AppCard {
             ValueRow("Your name", name.ifBlank { "Not set" }, onClick = { editName = true })
@@ -122,7 +145,7 @@ fun MoreScreen() {
     }
 
     if (editName) {
-        TextInputDialog("Your name", "Name", name, onSave = { repo.prefs.userName = it; name = it }, onDismiss = { editName = false })
+        TextInputDialog("Your name", "Name", name, onSave = { repo.setUserName(it); name = it }, onDismiss = { editName = false })
     }
     if (settingPin) {
         PinSetupDialog(

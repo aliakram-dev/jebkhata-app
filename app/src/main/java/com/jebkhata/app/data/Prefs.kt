@@ -4,7 +4,7 @@ import android.content.Context
 import java.security.MessageDigest
 import java.security.SecureRandom
 
-/** Small settings: the user's name, whether setup is done, and the app lock PIN (stored only as a hash). */
+/** Small settings: the user's name, whether setup is done, the linked account and the app lock PIN (stored only as a hash). */
 class Prefs(context: Context) {
     private val sp = context.getSharedPreferences("jebkhata", Context.MODE_PRIVATE)
 
@@ -15,6 +15,16 @@ class Prefs(context: Context) {
     var setupDone: Boolean
         get() = sp.getBoolean("setup_done", false)
         set(value) = sp.edit().putBoolean("setup_done", value).apply()
+
+    /** The account this phone's data is linked to, or null. Changes are copied online only when linked. */
+    var cloudUid: String?
+        get() = sp.getString("cloud_uid", null)
+        set(value) = sp.edit().apply { if (value == null) remove("cloud_uid") else putString("cloud_uid", value) }.apply()
+
+    /** When a change last reached the internet, in milliseconds, or 0. */
+    var cloudLastSaved: Long
+        get() = sp.getLong("cloud_last_saved", 0)
+        set(value) = sp.edit().putLong("cloud_last_saved", value).apply()
 
     val hasPin: Boolean get() = sp.contains("pin_hash")
 
