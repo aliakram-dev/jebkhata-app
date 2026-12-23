@@ -7,3 +7,8 @@ build/
 /captures
 .externalNativeBuild
 .cxx
+
+# Rules tests
+rules-test/node_modules/
+.firebase/
+*-debug.log

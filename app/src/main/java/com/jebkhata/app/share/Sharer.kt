@@ -50,8 +50,8 @@ object Sharer {
         openWhatsAppOrShare(context, send, "Share statement")
     }
 
-    /** Opens a chat with the friend's number and a ready reminder. The user presses send in WhatsApp. */
-    fun sendReminder(context: Context, waNumber: String?, text: String) {
+    /** Opens a chat with the friend's number and a ready message. The user presses send in WhatsApp. */
+    fun sendMessage(context: Context, waNumber: String?, text: String) {
         if (waNumber != null) {
             val chat = Intent(Intent.ACTION_VIEW, Uri.parse("https://wa.me/$waNumber?text=${Uri.encode(text)}"))
             try {
@@ -65,7 +65,7 @@ object Sharer {
             type = "text/plain"
             putExtra(Intent.EXTRA_TEXT, text)
         }
-        openWhatsAppOrShare(context, send, "Send reminder")
+        openWhatsAppOrShare(context, send, "Send message")
     }
 
     private fun openWhatsAppOrShare(context: Context, send: Intent, title: String) {

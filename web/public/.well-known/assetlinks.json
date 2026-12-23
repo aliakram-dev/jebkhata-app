@@ -1,0 +1,4 @@
+[
+  { "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": { "namespace": "android_app", "package_name": "com.jebkhata.app", "sha256_cert_fingerprints": ["81:EA:C9:1E:B5:3A:3E:83:13:70:76:8F:DB:D4:BB:0D:C0:A1:2C:09:F9:C7:5D:78:B7:47:20:59:30:2C:09:CD"] } }
+]

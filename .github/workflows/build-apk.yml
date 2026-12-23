@@ -29,6 +29,12 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      # Who can read and change what online, checked against the real Firestore emulator.
+      - name: Test the security rules
+        run: |
+          npm ci --prefix rules-test
+          npx -y firebase-tools@13.29.1 emulators:exec --only firestore --project demo-jebkhata "npm test --prefix rules-test"
+
       # The simulated Android for screen tests (about 200 MB). Kept between runs, and downloaded
       # with retries, because Maven Central sometimes answers "Too Many Requests".
       - uses: actions/cache@v4

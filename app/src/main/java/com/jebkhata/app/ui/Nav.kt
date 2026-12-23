@@ -29,6 +29,8 @@ sealed interface Screen {
     data object Categories : Screen
     data object Accounts : Screen
     data object Account : Screen
+    data object Alerts : Screen
+    data class Join(val code: String = "") : Screen
 }
 
 /**

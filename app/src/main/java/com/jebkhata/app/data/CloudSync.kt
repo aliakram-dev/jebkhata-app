@@ -14,16 +14,29 @@ import com.google.firebase.auth.FirebaseAuthWeakPasswordException
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.GoogleAuthProvider
 import com.google.firebase.firestore.DocumentReference
+import com.google.firebase.firestore.FieldPath
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.Source
 import com.google.firebase.firestore.WriteBatch
 import com.jebkhata.app.domain.AppData
+import com.jebkhata.app.domain.Invite
+import com.jebkhata.app.domain.Khata
+import com.jebkhata.app.domain.Live
+import com.jebkhata.app.domain.SharedEntry
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.retryWhen
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.concurrent.atomic.AtomicInteger
@@ -136,7 +149,7 @@ class CloudSync(private val prefs: Prefs) : Cloud {
         _problem.value = null
     }
 
-    override suspend fun deleteAccount(): DeleteResult {
+    override suspend fun deleteAccount(leaveKhatas: () -> Unit): DeleteResult {
         val user = auth.currentUser ?: return DeleteResult.Deleted
         // Firebase refuses to delete an account that signed in a while ago. Check first, before
         // any data is touched, so we never end up with the data gone but the account still there.
@@ -148,6 +161,8 @@ class CloudSync(private val prefs: Prefs) : Cloud {
             val tasks = commit(uid, CloudCodec.Changes(emptyMap(), onlineKeys(uid)), null, deleteProfile = true)
             withTimeoutOrNull(60_000) { Tasks.whenAll(tasks).await(); true }
                 ?: return DeleteResult.Failed("No internet. Your account was not deleted. Please try again when you're online.")
+            leaveKhatas()
+            flush(15_000)
             user.delete().await()
             signOut()
             DeleteResult.Deleted
@@ -191,6 +206,152 @@ class CloudSync(private val prefs: Prefs) : Cloud {
         }
     }
 
+    // ---------- Live udhaar ----------
+
+    private fun khataDoc(id: String): DocumentReference = db.collection(LiveCodec.KHATAS).document(id)
+
+    /** Waits for the internet, but not forever. */
+    private suspend fun <T> online(block: suspend () -> T): T {
+        // Wrapped, because a finished Firebase save gives back null, which must not look like a timeout.
+        val done = withTimeoutOrNull(20_000) { Result.success(block()) }
+            ?: throw LiveProblem("No internet. Check your connection and try again.")
+        return done.getOrThrow()
+    }
+
+    override suspend fun createKhata(myName: String, entries: List<SharedEntry>): String {
+        val uid = requireUid()
+        val ref = db.collection(LiveCodec.KHATAS).document()
+        online {
+            ref.set(
+                mapOf(
+                    "members" to listOf(uid), "names" to mapOf(uid to LiveCodec.name(myName)), "createdBy" to uid,
+                    "createdAt" to FieldValue.serverTimestamp(), "closed" to false,
+                )
+            ).await()
+            entries.chunked(400).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { batch.set(ref.collection(LiveCodec.ENTRIES).document(it.id), LiveCodec.doc(it)) }
+                batch.commit().await()
+            }
+        }
+        return ref.id
+    }
+
+    override suspend fun createInvite(khataId: String, myName: String): Invite {
+        val invite = Invite(
+            Live.newCode(), khataId, requireUid(), LiveCodec.name(myName),
+            System.currentTimeMillis() + Live.INVITE_DAYS * 24 * 60 * 60 * 1000,
+        )
+        online {
+            db.collection(LiveCodec.INVITES).document(invite.code).set(
+                mapOf("khataId" to khataId, "from" to invite.from, "fromName" to invite.fromName, "expiresAt" to invite.expiresAt)
+            ).await()
+        }
+        return invite
+    }
+
+    override suspend fun readInvite(code: String): Invite? {
+        val d = online { db.collection(LiveCodec.INVITES).document(code).get(Source.SERVER).await() }
+        if (!d.exists()) return null
+        return Invite(
+            code, d.getString("khataId") ?: return null, d.getString("from") ?: return null,
+            LiveCodec.name(d.getString("fromName").orEmpty()), d.getLong("expiresAt") ?: 0,
+        )
+    }
+
+    override suspend fun joinKhata(invite: Invite, myName: String) {
+        val uid = requireUid()
+        val ref = khataDoc(invite.khataId)
+        online {
+            try {
+                ref.update(
+                    FieldPath.of("members"), FieldValue.arrayUnion(uid),
+                    FieldPath.of("names", uid), LiveCodec.name(myName),
+                    FieldPath.of("joinCode"), invite.code,
+                ).await()
+            } catch (e: FirebaseFirestoreException) {
+                if (e.code != FirebaseFirestoreException.Code.PERMISSION_DENIED) throw e
+                // Refused. Fine if we're already in it, e.g. the app closed halfway last time.
+                val inside = try {
+                    val d = ref.get(Source.SERVER).await()
+                    d.getBoolean("closed") == false && (d.get("members") as? List<*>)?.contains(uid) == true
+                } catch (_: FirebaseFirestoreException) {
+                    false
+                }
+                if (!inside) throw LiveProblem("This link was already used or cancelled. Ask for a new one.")
+            }
+        }
+    }
+
+    override fun khata(id: String): Flow<KhataView> = callbackFlow {
+        requireUid()
+        val ref = khataDoc(id)
+        var khata: Khata? = null
+        var entries: List<SharedEntry>? = null
+        var complete = false
+
+        fun send() {
+            val k = khata ?: return
+            val list = entries ?: return
+            if (!k.closed) trySend(KhataView(k, list, complete))
+        }
+
+        val khataListener = ref.addSnapshotListener { s, e ->
+            if (e != null) { close(e); return@addSnapshotListener }
+            val k = s?.data?.let { LiveCodec.khata(id, it) } ?: return@addSnapshotListener
+            khata = k
+            if (k.closed) {
+                // The other person stopped sharing. Get their very last entries before letting go.
+                launch {
+                    try {
+                        val last = ref.collection(LiveCodec.ENTRIES).get(Source.SERVER).await()
+                        trySend(KhataView(k, last.documents.mapNotNull { d -> LiveCodec.entry(d.id, d.data.orEmpty()) }, true))
+                    } catch (e: FirebaseFirestoreException) {
+                        close(e)
+                    }
+                }
+            } else {
+                send()
+            }
+        }
+        val entriesListener = ref.collection(LiveCodec.ENTRIES).addSnapshotListener(MetadataChanges.INCLUDE) { s, e ->
+            if (e != null) { close(e); return@addSnapshotListener }
+            if (s == null) return@addSnapshotListener
+            entries = s.documents.mapNotNull { d -> LiveCodec.entry(d.id, d.data.orEmpty()) }
+            complete = !s.metadata.isFromCache && !s.metadata.hasPendingWrites()
+            send()
+        }
+        awaitClose { khataListener.remove(); entriesListener.remove() }
+    }.conflate().retryWhen { e, attempt ->
+        Log.w("JebKhata", "Live udhaar stopped, trying again", e)
+        delay(minOf(5_000L * (attempt + 1), 60_000L))
+        true
+    }
+
+    /** A refused change isn't shown as a problem: it only happens when the other person just stopped sharing. */
+    private fun logFailure(task: Task<Void>) {
+        task.addOnFailureListener { Log.w("JebKhata", "Live udhaar change refused", it) }
+    }
+
+    override fun pushEntry(khataId: String, entry: SharedEntry) =
+        logFailure(khataDoc(khataId).collection(LiveCodec.ENTRIES).document(entry.id).set(LiveCodec.doc(entry)))
+
+    override fun pushDisputed(khataId: String, entryId: String, disputed: Boolean) =
+        logFailure(khataDoc(khataId).collection(LiveCodec.ENTRIES).document(entryId).update("disputed", disputed))
+
+    override fun closeKhata(id: String) = logFailure(khataDoc(id).update("closed", true))
+
+    override fun removeKhata(id: String, entryIds: List<String>) {
+        val ref = khataDoc(id)
+        entryIds.chunked(400).forEach { chunk ->
+            val batch = db.batch()
+            chunk.forEach { batch.delete(ref.collection(LiveCodec.ENTRIES).document(it)) }
+            logFailure(batch.commit())
+        }
+        // Refused when the friend joined a moment ago. Then stop sharing the normal way.
+        ref.delete().addOnFailureListener { closeKhata(id) }
+    }
+
     private fun track(task: Task<Void>) {
         pending.incrementAndGet()
         _waiting.value = true
@@ -224,6 +385,7 @@ class CloudSync(private val prefs: Prefs) : Cloud {
                 FirebaseFirestoreException.Code.PERMISSION_DENIED -> "The online database refused this. Check the Firestore rules in Firebase."
                 else -> "Couldn't reach your online data. Please try again."
             }
+            is LiveProblem -> e.message ?: "Something went wrong. Please try again."
             is CloudCodec.BadCloudData -> e.message ?: "Your online data couldn't be read."
             else -> "Something went wrong. Please try again."
         }

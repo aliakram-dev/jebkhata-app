@@ -6,6 +6,7 @@ import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import com.jebkhata.app.domain.Account
+import com.jebkhata.app.domain.Alert
 import com.jebkhata.app.domain.AppData
 import com.jebkhata.app.domain.Category
 import com.jebkhata.app.domain.LOST_UDHAAR_CATEGORY
@@ -15,10 +16,11 @@ import com.jebkhata.app.domain.TxnType
 import com.jebkhata.app.domain.UdhaarEntry
 import com.jebkhata.app.domain.UdhaarKind
 import java.time.LocalDate
+import kotlin.random.Random
 
 /**
  * The phone's local database, using Android's built-in SQLite.
- * Five tables. Dates are stored as "epoch day" numbers, money as whole rupees.
+ * Five tables, plus the alert list, which stays on this phone. Dates are stored as "epoch day" numbers, money as whole rupees.
  */
 class Db(context: Context) : SQLiteOpenHelper(context, "jebkhata.db", null, VERSION) {
 
@@ -72,11 +74,30 @@ class Db(context: Context) : SQLiteOpenHelper(context, "jebkhata.db", null, VERS
         )
         db.execSQL("CREATE INDEX idx_txn_date ON txn(date)")
         db.execSQL("CREATE INDEX idx_udhaar_person ON udhaar(person_id)")
+        // The tables above are version 1. New phones then take the same steps as an update does,
+        // so both always end up with exactly the same tables.
+        onUpgrade(db, 1, VERSION)
         seed(db)
     }
 
+    /** Changes the tables of an older version, keeping everything in them. */
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Version 1 is the first release. Add ALTER TABLE steps here for future versions.
+        if (oldVersion < 2) {
+            // Live udhaar.
+            db.execSQL("ALTER TABLE person ADD COLUMN khata_id TEXT")
+            db.execSQL("ALTER TABLE person ADD COLUMN khata_live INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE udhaar ADD COLUMN shared_id TEXT")
+            db.execSQL("ALTER TABLE udhaar ADD COLUMN mine INTEGER NOT NULL DEFAULT 1")
+            db.execSQL("ALTER TABLE udhaar ADD COLUMN disputed INTEGER NOT NULL DEFAULT 0")
+            db.execSQL(
+                """CREATE TABLE alert (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    person_id INTEGER,
+                    text TEXT NOT NULL,
+                    created_at INTEGER NOT NULL,
+                    seen INTEGER NOT NULL DEFAULT 0)"""
+            )
+        }
     }
 
     /** Starting categories and accounts. Users can rename, add and remove them later. */
@@ -139,6 +160,7 @@ class Db(context: Context) : SQLiteOpenHelper(context, "jebkhata.db", null, VERS
                         id = long("id"), name = str("name"), phone = str("phone"),
                         dueDate = longOrNull("due_date")?.let { d -> LocalDate.ofEpochDay(d) },
                         createdAt = long("created_at"),
+                        khataId = strOrNull("khata_id"), khataLive = long("khata_live") == 1L,
                     )
                 }
             },
@@ -148,10 +170,41 @@ class Db(context: Context) : SQLiteOpenHelper(context, "jebkhata.db", null, VERS
                         id = long("id"), personId = long("person_id"), kind = UdhaarKind.valueOf(str("kind")),
                         amount = long("amount"), reason = str("reason"), accountId = longOrNull("account_id"),
                         date = LocalDate.ofEpochDay(long("date")), createdAt = long("created_at"),
+                        sharedId = strOrNull("shared_id"), mine = long("mine") == 1L, disputed = long("disputed") == 1L,
                     )
                 }
             },
         )
+    }
+
+    /** Saves everything in [block], or nothing if it fails halfway. */
+    fun together(block: Db.() -> Unit) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            block()
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    /** Newest first. */
+    fun loadAlerts(): List<Alert> =
+        readableDatabase.query("alert", null, null, null, null, null, "id DESC", MAX_ALERTS.toString()).use { c ->
+            c.map { Alert(long("id"), longOrNull("person_id"), str("text"), long("created_at"), long("seen") == 1L) }
+        }
+
+    fun addAlert(personId: Long?, text: String, at: Long): Alert {
+        val id = writableDatabase.insertOrThrow("alert", null, ContentValues().apply {
+            putNullable("person_id", personId); put("text", text); put("created_at", at)
+        })
+        writableDatabase.delete("alert", "id <= ?", arrayOf((id - MAX_ALERTS).toString()))
+        return Alert(id, personId, text, at, seen = false)
+    }
+
+    fun markAlertsSeen() {
+        writableDatabase.update("alert", ContentValues().apply { put("seen", 1) }, "seen = 0", null)
     }
 
     // ---------- Writing ----------
@@ -173,6 +226,7 @@ class Db(context: Context) : SQLiteOpenHelper(context, "jebkhata.db", null, VERS
     private fun values(p: Person) = ContentValues().apply {
         put("name", p.name); put("phone", p.phone)
         putNullable("due_date", p.dueDate?.toEpochDay()); put("created_at", p.createdAt)
+        put("khata_id", p.khataId); put("khata_live", if (p.khataLive) 1 else 0)
     }
 
     /** Deletes a person, all their entries and any Lost udhaar expense linked to them. */
@@ -186,6 +240,7 @@ class Db(context: Context) : SQLiteOpenHelper(context, "jebkhata.db", null, VERS
         put("person_id", e.personId); put("kind", e.kind.name); put("amount", e.amount)
         put("reason", e.reason); putNullable("account_id", e.accountId)
         put("date", e.date.toEpochDay()); put("created_at", e.createdAt)
+        put("shared_id", e.sharedId); put("mine", if (e.mine) 1 else 0); put("disputed", if (e.disputed) 1 else 0)
     }
 
     /** Deletes an entry. A write off's linked Lost udhaar expense goes with it (ON DELETE CASCADE). */
@@ -270,7 +325,7 @@ class Db(context: Context) : SQLiteOpenHelper(context, "jebkhata.db", null, VERS
         val db = writableDatabase
         db.beginTransaction()
         try {
-            listOf("txn", "udhaar", "person", "category", "account").forEach { db.delete(it, null, null) }
+            listOf("txn", "udhaar", "person", "category", "account", "alert").forEach { db.delete(it, null, null) }
             seed(db)
             db.setTransactionSuccessful()
         } finally {
@@ -283,6 +338,7 @@ class Db(context: Context) : SQLiteOpenHelper(context, "jebkhata.db", null, VERS
     private fun upsert(table: String, id: Long, v: ContentValues): Long {
         val db = writableDatabase
         return if (id == 0L) {
+            v.put("id", newId())
             db.insertOrThrow(table, null, v)
         } else {
             db.update(table, v, "id = ?", arrayOf(id.toString()))
@@ -290,18 +346,32 @@ class Db(context: Context) : SQLiteOpenHelper(context, "jebkhata.db", null, VERS
         }
     }
 
+    /**
+     * The time plus a random part, not 1, 2, 3: the same id is used online, and two phones on one
+     * account must never pick the same one and overwrite each other. Newer rows get higher ids.
+     */
+    @Synchronized
+    private fun newId(): Long {
+        lastId = maxOf(System.currentTimeMillis() * 4096 + Random.nextInt(4096), lastId + 1)
+        return lastId
+    }
+
+    private var lastId = 0L
+
     private fun ContentValues.putNullable(key: String, value: Long?) {
         if (value == null) putNull(key) else put(key, value)
     }
 
     companion object {
-        const val VERSION = 1
+        const val VERSION = 2
+        private const val MAX_ALERTS = 100
     }
 }
 
 private class Row(val c: Cursor) {
     fun long(col: String): Long = c.getLong(c.getColumnIndexOrThrow(col))
     fun str(col: String): String = c.getString(c.getColumnIndexOrThrow(col)) ?: ""
+    fun strOrNull(col: String): String? = c.getString(c.getColumnIndexOrThrow(col))
     fun longOrNull(col: String): Long? {
         val i = c.getColumnIndexOrThrow(col)
         return if (c.isNull(i)) null else c.getLong(i)

@@ -39,7 +39,17 @@ Sign-in uses Firebase Authentication (Google and email + password). The online c
 - The phone's database stays the main copy. Changes are copied online in the background, and Firestore keeps them until the phone is online.
 - Signing in on a phone with no entries downloads the online copy. If both have entries, the app asks which one to keep.
 - Use one phone at a time. Two phones signed in to the same account don't merge their changes.
-- Signing out keeps the data on the phone. Deleting the account removes the online copy too.
+- Signing out clears the phone. Deleting the account removes the online copy too.
+
+## Live udhaar
+
+Two people can share one khata. Each phone keeps its own normal copy of the entries, so the balance rules don't change. The shared part lives in Firestore under `khatas/{id}` and `invites/{code}`. The code is in `domain/Live.kt` (which side sees what, alerts, texts), `data/LiveCodec.kt` (format), `data/CloudSync.kt` (Firebase) and `ui/screens/LiveScreens.kt`.
+
+- Only the person who added an entry can change it. The other can mark it "Not correct". The rules in `firestore.rules` enforce this, and `rules-test/` tests them.
+- Write offs, other friends, income and spending are never shared.
+- Alerts show in the app. While the app is closed, Android lets it check about every 15 minutes at best, so a phone notification can be late. Instant ones need a server (Firebase's paid plan).
+- Invite links open `web/public/index.html`, hosted free with `npx firebase-tools deploy --only hosting`. The code in the message works without it.
+- After changing `firestore.rules`, publish them in the Firebase console.
 
 ### Firebase setup
 

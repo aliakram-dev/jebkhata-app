@@ -1,13 +1,104 @@
 // Firestore security rules for JebKhata. Paste these into Firebase console > Firestore Database > Rules.
-// Each signed-in person can read and change only their own data, under users/{their uid}.
+//
+// 1. Each signed-in person can read and change only their own data, under users/{their uid}.
+// 2. A live khata can be read only by the two people in it. Joining needs a valid invite code.
+// 3. In a live khata, only the person who added an entry can change it. The other can only
+//    mark it "Not correct".
+//
+// The tests for these rules are in rules-test/ and run on GitHub with every build.
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function me() { return request.auth.uid; }
+    function okName(n) { return n is string && n.size() <= 60; }
+
     match /users/{uid} {
-      allow read, write: if request.auth != null && request.auth.uid == uid;
+      allow read, write: if signedIn() && me() == uid;
       match /{document=**} {
-        allow read, write: if request.auth != null && request.auth.uid == uid;
+        allow read, write: if signedIn() && me() == uid;
       }
+    }
+
+    match /khatas/{khataId} {
+      function changed() { return request.resource.data.diff(resource.data).affectedKeys(); }
+
+      function inviteIsGood(code) {
+        let invite = get(/databases/$(database)/documents/invites/$(code)).data;
+        return invite.khataId == khataId && invite.expiresAt > request.time.toMillis();
+      }
+
+      // The second person, once, with a code that hasn't expired.
+      function joining() {
+        return changed().hasOnly(['members', 'names', 'joinCode'])
+          && resource.data.closed == false
+          && resource.data.members.size() == 1
+          && !(me() in resource.data.members)
+          && request.resource.data.members == [resource.data.members[0], me()]
+          && request.resource.data.names.diff(resource.data.names).affectedKeys().hasOnly([me()])
+          && okName(request.resource.data.names[me()])
+          && request.resource.data.joinCode is string
+          && inviteIsGood(request.resource.data.joinCode);
+      }
+
+      // Either person can stop sharing. It can't be opened again.
+      function closing() {
+        return me() in resource.data.members
+          && changed().hasOnly(['closed'])
+          && request.resource.data.closed == true;
+      }
+
+      allow get: if signedIn() && me() in resource.data.members;
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['members', 'names', 'createdBy', 'createdAt', 'closed'])
+        && request.resource.data.members == [me()]
+        && request.resource.data.names.keys().hasOnly([me()])
+        && okName(request.resource.data.names[me()])
+        && request.resource.data.createdBy == me()
+        && request.resource.data.closed == false;
+      allow update: if signedIn() && (joining() || closing());
+      // Only an invite nobody accepted can be removed completely.
+      allow delete: if signedIn() && resource.data.members == [me()];
+
+      match /entries/{entryId} {
+        function khata() { return get(/databases/$(database)/documents/khatas/$(khataId)).data; }
+        function canWrite() { return signedIn() && me() in khata().members && khata().closed == false; }
+        function okEntry() {
+          let e = request.resource.data;
+          return e.keys().hasOnly(['by', 'byGave', 'amount', 'reason', 'date', 'createdAt', 'deleted', 'disputed'])
+            && e.byGave is bool
+            && e.amount is int && e.amount > 0 && e.amount <= 1000000000000
+            && e.reason is string && e.reason.size() <= 200
+            && e.date is string && e.date.size() <= 16
+            && e.createdAt is int
+            && e.deleted is bool
+            && e.disputed is bool;
+        }
+
+        allow read: if signedIn() && me() in khata().members;
+        allow create: if canWrite() && okEntry()
+          && request.resource.data.by == me()
+          && request.resource.data.disputed == false;
+        allow update: if canWrite() && okEntry()
+          && request.resource.data.by == resource.data.by
+          && (resource.data.by == me()
+            || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['disputed']));
+        allow delete: if signedIn() && khata().members == [me()];
+      }
+    }
+
+    // An invite can be opened only by someone who knows its code. Codes can't be listed.
+    match /invites/{code} {
+      allow get: if signedIn();
+      allow create: if signedIn()
+        && code.size() == 10
+        && request.resource.data.keys().hasOnly(['khataId', 'from', 'fromName', 'expiresAt'])
+        && request.resource.data.from == me()
+        && okName(request.resource.data.fromName)
+        && request.resource.data.expiresAt is int
+        && request.resource.data.expiresAt <= request.time.toMillis() + 8 * 24 * 60 * 60 * 1000
+        && get(/databases/$(database)/documents/khatas/$(request.resource.data.khataId)).data.members == [me()];
+      allow delete: if signedIn() && resource.data.from == me();
     }
   }
 }

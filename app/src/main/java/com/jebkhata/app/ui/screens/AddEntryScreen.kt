@@ -27,6 +27,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -37,6 +38,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
@@ -58,6 +60,9 @@ import com.jebkhata.app.domain.Txn
 import com.jebkhata.app.domain.TxnType
 import com.jebkhata.app.domain.UdhaarEntry
 import com.jebkhata.app.domain.UdhaarKind
+import com.jebkhata.app.domain.Live
+import com.jebkhata.app.domain.StatementBuilder
+import com.jebkhata.app.share.Sharer
 import com.jebkhata.app.ui.EntryMode
 import com.jebkhata.app.ui.LocalNav
 import com.jebkhata.app.ui.LocalRepo
@@ -88,6 +93,7 @@ import java.time.LocalDate
 fun AddEntryScreen(args: Screen.AddEntry) {
     val repo = LocalRepo.current
     val nav = LocalNav.current
+    val context = LocalContext.current
     val data by repo.data.collectAsState()
     val today = LocalDate.now()
 
@@ -134,7 +140,7 @@ fun AddEntryScreen(args: Screen.AddEntry) {
         else -> categories.any { it.id == selectedCat }
     }
 
-    fun save() {
+    fun save(tellOnWhatsApp: Boolean = false) {
         val a = amount ?: return
         val acct = accountId.takeIf { id -> data.accounts.any { it.id == id } }
         if (mode == EntryMode.UDHAAR) {
@@ -144,6 +150,13 @@ fun AddEntryScreen(args: Screen.AddEntry) {
         } else {
             repo.saveTxn(
                 Txn(editTxn?.id ?: 0, catType, a, selectedCat, acct, note.trim(), date, editTxn?.createdAt ?: 0)
+            )
+        }
+        if (tellOnWhatsApp && person != null) {
+            val net = currentNet + if (kind == UdhaarKind.GAVE) a else -a
+            Sharer.sendMessage(
+                context, StatementBuilder.whatsAppNumber(person.phone),
+                Live.entryText(person.name, kind, a, note, date, net, repo.prefs.userName),
             )
         }
         nav.back()
@@ -212,8 +225,11 @@ fun AddEntryScreen(args: Screen.AddEntry) {
             }
             Spacer(Modifier.height(24.dp))
         }
-        Box(Modifier.padding(16.dp)) {
+        Column(Modifier.padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             PrimaryButton("Save", onClick = { save() }, enabled = canSave)
+            if (mode == EntryMode.UDHAAR && person?.khataLive == true && !isEdit) {
+                TextButton(onClick = { save(tellOnWhatsApp = true) }, enabled = canSave) { Text("Save and tell ${person.name} on WhatsApp") }
+            }
         }
     }
 

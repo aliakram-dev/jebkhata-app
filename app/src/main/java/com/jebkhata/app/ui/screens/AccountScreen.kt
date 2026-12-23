@@ -145,7 +145,7 @@ fun AccountScreen(onBack: () -> Unit) {
         if (confirmDelete) {
             ConfirmDialog(
                 title = "Delete your account?",
-                text = "This deletes your account, everything saved online and everything on this phone. This can't be undone.",
+                text = "This deletes your account, everything saved online and everything on this phone. Friends you're connected with keep their own copy of your shared udhaar. This can't be undone.",
                 confirm = "Delete", danger = true,
                 onConfirm = {
                     error = null

@@ -81,6 +81,7 @@ fun HomeScreen() {
         LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 110.dp)) {
             item {
                 MonthSwitcher(month, onChange = { nav.month = it }) {
+                    AlertsBell()
                     IconButton(onClick = { nav.go(Screen.Search) }) { Icon(Icons.Filled.Search, "Search", tint = C.ink) }
                 }
             }

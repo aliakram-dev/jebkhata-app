@@ -30,8 +30,8 @@ android {
         applicationId = "com.jebkhata.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "1.1.0-beta.4"
+        versionCode = 6
+        versionName = "1.1.0-beta.5"
         manifestPlaceholders["appLabel"] = "JebKhata"
         buildConfigField("boolean", "FIREBASE_ENABLED", firebaseEnabled.toString())
         buildConfigField("String", "GOOGLE_WEB_CLIENT_ID", "\"${googleWebClientId()}\"")
@@ -91,6 +91,8 @@ dependencies {
     implementation(libs.androidx.compose.material3)
     implementation(libs.androidx.compose.icons.extended)
     implementation(libs.kotlinx.coroutines.android)
+    // Checks for new shared udhaar while the app is closed.
+    implementation(libs.androidx.work)
 
     // Accounts and the online copy of the data.
     implementation(platform(libs.firebase.bom))

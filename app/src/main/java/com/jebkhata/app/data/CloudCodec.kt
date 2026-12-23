@@ -44,11 +44,13 @@ object CloudCodec {
 
     fun doc(p: Person): Doc = mapOf(
         "name" to p.name, "phone" to p.phone, "dueDate" to p.dueDate?.toString(), "createdAt" to p.createdAt,
+        "khataId" to p.khataId, "khataLive" to p.khataLive,
     )
 
     fun doc(e: UdhaarEntry): Doc = mapOf(
         "personId" to e.personId, "kind" to e.kind.name, "amount" to e.amount, "reason" to e.reason,
         "accountId" to e.accountId, "date" to e.date.toString(), "createdAt" to e.createdAt,
+        "sharedId" to e.sharedId, "mine" to e.mine, "disputed" to e.disputed,
     )
 
     fun doc(t: Txn): Doc = mapOf(
@@ -81,14 +83,19 @@ object CloudCodec {
             },
             accounts = of(ACCOUNTS).map { (id, m) -> Account(id, m.str("name")) },
             people = of(PEOPLE).map { (id, m) ->
-                Person(id, m.str("name"), m.str("phone"), m.strOrNull("dueDate")?.let(LocalDate::parse), m.longOrNull("createdAt") ?: 0)
+                Person(
+                    id, m.str("name"), m.str("phone"), m.strOrNull("dueDate")?.let(LocalDate::parse), m.longOrNull("createdAt") ?: 0,
+                    m.strOrNull("khataId"), m["khataLive"] as? Boolean ?: false,
+                )
             },
             udhaar = of(UDHAAR).map { (id, m) ->
                 UdhaarEntry(
                     id, m.long("personId"), UdhaarKind.valueOf(m.str("kind")), m.long("amount"), m.str("reason"),
                     m.longOrNull("accountId"), LocalDate.parse(m.str("date")), m.longOrNull("createdAt") ?: 0,
+                    m.strOrNull("sharedId"), m["mine"] as? Boolean ?: true, m["disputed"] as? Boolean ?: false,
                 )
-            },
+                // Two phones on one account each save a copy of an entry a friend shared. Keep one.
+            }.distinctBy { it.sharedId?.let { s -> it.personId to s } ?: it.id },
             txns = of(TXNS).map { (id, m) ->
                 Txn(
                     id, TxnType.valueOf(m.str("type")), m.long("amount"), m.long("categoryId"), m.longOrNull("accountId"),

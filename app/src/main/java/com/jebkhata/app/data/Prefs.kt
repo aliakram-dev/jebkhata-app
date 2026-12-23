@@ -26,6 +26,11 @@ class Prefs(context: Context) {
         get() = sp.getLong("cloud_last_saved", 0)
         set(value) = sp.edit().putLong("cloud_last_saved", value).apply()
 
+    /** The code of an invite link that was opened before the app was ready for it (not signed in yet, or locked). */
+    var pendingInvite: String?
+        get() = sp.getString("pending_invite", null)
+        set(value) = sp.edit().apply { if (value == null) remove("pending_invite") else putString("pending_invite", value) }.apply()
+
     /** Forgets everything about the person using the app: name, setup, PIN and account. Used on sign-out. */
     fun clearUserData() {
         sp.edit()

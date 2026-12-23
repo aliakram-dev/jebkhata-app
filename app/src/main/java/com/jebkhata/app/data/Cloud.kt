@@ -1,6 +1,10 @@
 package com.jebkhata.app.data
 
 import com.jebkhata.app.domain.AppData
+import com.jebkhata.app.domain.Invite
+import com.jebkhata.app.domain.Khata
+import com.jebkhata.app.domain.SharedEntry
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 
 /** The signed-in person. */
@@ -40,9 +44,35 @@ interface Cloud {
     suspend fun flush(timeoutMs: Long): Boolean
     /** Signs out and forgets anything cached from the account. */
     suspend fun signOut()
-    /** Deletes the online data, then the account. */
-    suspend fun deleteAccount(): DeleteResult
+    /** Deletes the online data, then the account. [leaveKhatas] runs just before the account goes. */
+    suspend fun deleteAccount(leaveKhatas: () -> Unit): DeleteResult
+
+    // ---------- Live udhaar ----------
+
+    /** Starts a shared khata holding [entries], with only me in it. Needs internet. Returns its id. */
+    suspend fun createKhata(myName: String, entries: List<SharedEntry>): String
+    /** A new code that lets one person join the khata. Needs internet. */
+    suspend fun createInvite(khataId: String, myName: String): Invite
+    /** The invite behind a code, or null when there is none. Needs internet. */
+    suspend fun readInvite(code: String): Invite?
+    /** Joins the khata of [invite]. Needs internet. Throws [LiveProblem] when the code was already used. */
+    suspend fun joinKhata(invite: Invite, myName: String)
+    /** The khata now, and again after every change, for as long as someone listens. */
+    fun khata(id: String): Flow<KhataView>
+    /** These save in the background. Without internet they wait and are sent later. */
+    fun pushEntry(khataId: String, entry: SharedEntry)
+    fun pushDisputed(khataId: String, entryId: String, disputed: Boolean)
+    /** Stops sharing for both people. */
+    fun closeKhata(id: String)
+    /** Removes a khata that nobody joined. */
+    fun removeKhata(id: String, entryIds: List<String>)
 }
+
+/** [complete] is true when this is everything the server has, not just what this phone remembers. */
+data class KhataView(val khata: Khata, val entries: List<SharedEntry>, val complete: Boolean)
+
+/** Something went wrong with live udhaar. The message is ready to show. */
+class LiveProblem(message: String) : Exception(message)
 
 sealed interface DeleteResult {
     data object Deleted : DeleteResult

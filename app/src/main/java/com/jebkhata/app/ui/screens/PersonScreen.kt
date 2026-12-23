@@ -57,6 +57,7 @@ import com.jebkhata.app.domain.Ledger
 import com.jebkhata.app.domain.Money
 import com.jebkhata.app.domain.PersonSummary
 import com.jebkhata.app.domain.StatementBuilder
+import com.jebkhata.app.domain.UdhaarEntry
 import com.jebkhata.app.domain.UdhaarKind
 import com.jebkhata.app.share.Sharer
 import com.jebkhata.app.ui.EntryMode
@@ -99,6 +100,7 @@ fun PersonScreen(personId: Long) {
     var confirmDelete by remember { mutableStateOf(false) }
     var confirmWriteOff by remember { mutableStateOf(false) }
     var pickDue by remember { mutableStateOf(false) }
+    var theirEntry by remember { mutableStateOf<UdhaarEntry?>(null) }
 
     Column(Modifier.fillMaxSize()) {
         BackHeader("", onBack = { nav.back() }) {
@@ -133,7 +135,7 @@ fun PersonScreen(personId: Long) {
                     val canRemind = summary.net > 0
                     ActionTile(Icons.Outlined.NotificationsActive, "Remind", Modifier.weight(1f), enabled = canRemind) {
                         val text = StatementBuilder.reminderText(person, summary.net, repo.prefs.userName)
-                        Sharer.sendReminder(context, StatementBuilder.whatsAppNumber(person.phone), text)
+                        Sharer.sendMessage(context, StatementBuilder.whatsAppNumber(person.phone), text)
                     }
                     ActionTile(Icons.Outlined.Description, "Statement", Modifier.weight(1f), enabled = entries.isNotEmpty()) {
                         nav.go(Screen.Statement(personId))
@@ -145,6 +147,7 @@ fun PersonScreen(personId: Long) {
                     ) { pickDue = true }
                 }
             }
+            if (repo.cloud != null) item { LiveCard(person) }
             if (views.isEmpty()) {
                 item {
                     Text(
@@ -167,6 +170,8 @@ fun PersonScreen(personId: Long) {
                                     data.txns.firstOrNull { it.linkedUdhaarId == v.entry.id }?.let {
                                         nav.go(Screen.AddEntry(EntryMode.EXPENSE, txnId = it.id))
                                     }
+                                } else if (!v.entry.mine) {
+                                    theirEntry = v.entry
                                 } else {
                                     nav.go(Screen.AddEntry(EntryMode.UDHAAR, udhaarId = v.entry.id))
                                 }
@@ -202,13 +207,15 @@ fun PersonScreen(personId: Long) {
         }
     }
 
+    theirEntry?.let { TheirEntryDialog(it, person.name, onDismiss = { theirEntry = null }) }
     if (editing) {
         PersonDialog(person, onSave = { repo.savePerson(it) }, onDismiss = { editing = false })
     }
     if (confirmDelete) {
         ConfirmDialog(
             title = "Delete ${person.name}?",
-            text = "All udhaar entries with ${person.name} will be deleted too. This can't be undone.",
+            text = "All udhaar entries with ${person.name} will be deleted too. This can't be undone." +
+                if (person.khataLive) " You'll be disconnected, and ${person.name} keeps their own copy." else "",
             confirm = "Delete", danger = true,
             onConfirm = { nav.back(); repo.deletePerson(personId) },
             onDismiss = { confirmDelete = false },
@@ -217,7 +224,8 @@ fun PersonScreen(personId: Long) {
     if (confirmWriteOff) {
         ConfirmDialog(
             title = "Write off ${Money.rs(summary.net)}?",
-            text = "${person.name} won't owe you anything after this. The ${Money.rs(summary.net)} counts as spending under Lost udhaar. Your spendable money stays the same, because the cash already left.",
+            text = "${person.name} won't owe you anything after this. The ${Money.rs(summary.net)} counts as spending under Lost udhaar. Your spendable money stays the same, because the cash already left." +
+                if (person.khataLive) " ${person.name} won't see this write off." else "",
             confirm = "Write off",
             onConfirm = { repo.writeOff(person, today) },
             onDismiss = { confirmWriteOff = false },
@@ -304,6 +312,13 @@ private fun EntryLine(v: EntryView, name: String, onClick: () -> Unit) {
             Text(title, fontSize = 16.sp, fontWeight = FontWeight.Medium, color = C.ink)
             val sub = listOf(Dates.short(e.date), e.reason).filter { it.isNotBlank() }.joinToString(" · ")
             Text(sub, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (!e.mine) Text("Added by $name", style = MaterialTheme.typography.bodySmall)
+            if (e.disputed) {
+                Text(
+                    if (e.mine) "$name says this is not correct" else "You marked this not correct",
+                    fontSize = 13.sp, color = C.loss, fontWeight = FontWeight.Medium,
+                )
+            }
         }
         Column(horizontalAlignment = Alignment.End) {
             Text(

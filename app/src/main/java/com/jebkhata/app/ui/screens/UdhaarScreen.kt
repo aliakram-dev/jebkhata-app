@@ -23,6 +23,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -85,6 +86,8 @@ fun UdhaarScreen() {
             item {
                 Row(Modifier.fillMaxWidth().padding(start = 6.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text("Udhaar", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
+                    if (repo.cloud != null) TextButton(onClick = { nav.go(Screen.Join()) }) { Text("Join") }
+                    AlertsBell()
                     IconButton(onClick = { nav.go(Screen.Search) }) { Icon(Icons.Outlined.Search, "Search") }
                 }
             }
@@ -196,7 +199,13 @@ internal fun PersonRow(p: PersonSummary, data: AppData, today: LocalDate) {
         Avatar(p.person.name, bg = avBg, fg = avFg)
         Spacer(Modifier.width(16.dp))
         Column(Modifier.weight(1f)) {
-            Text(p.person.name, fontSize = 17.sp, fontWeight = FontWeight.Medium, color = C.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    p.person.name, fontSize = 17.sp, fontWeight = FontWeight.Medium, color = C.ink, maxLines = 1,
+                    overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
+                )
+                if (p.person.khataLive) LiveBadge(Modifier.padding(start = 8.dp))
+            }
             Text(subtitle, fontSize = 14.sp, color = subColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Spacer(Modifier.width(8.dp))

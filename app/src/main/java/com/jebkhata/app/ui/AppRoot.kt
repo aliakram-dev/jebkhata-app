@@ -62,10 +62,12 @@ import com.jebkhata.app.data.Repository
 import com.jebkhata.app.ui.screens.AccountScreen
 import com.jebkhata.app.ui.screens.AccountsScreen
 import com.jebkhata.app.ui.screens.AddEntryScreen
+import com.jebkhata.app.ui.screens.AlertsScreen
 import com.jebkhata.app.ui.screens.AuthScreen
 import com.jebkhata.app.ui.screens.BudgetsScreen
 import com.jebkhata.app.ui.screens.CategoriesScreen
 import com.jebkhata.app.ui.screens.HomeScreen
+import com.jebkhata.app.ui.screens.JoinScreen
 import com.jebkhata.app.ui.screens.LinkingScreen
 import com.jebkhata.app.ui.screens.LockScreen
 import com.jebkhata.app.ui.screens.MoreScreen
@@ -80,7 +82,14 @@ import com.jebkhata.app.ui.theme.JebKhataTheme
 import kotlinx.coroutines.delay
 
 @Composable
-fun AppRoot(repo: Repository, locked: Boolean, onUnlocked: () -> Unit) {
+fun AppRoot(
+    repo: Repository,
+    locked: Boolean,
+    onUnlocked: () -> Unit,
+    /** True when a phone notification was tapped: open the alert list. */
+    showAlerts: Boolean = false,
+    onAlertsShown: () -> Unit = {},
+) {
     JebKhataTheme {
         val nav = remember { Navigator() }
         val loaded by repo.loaded.collectAsState()
@@ -101,6 +110,20 @@ fun AppRoot(repo: Repository, locked: Boolean, onUnlocked: () -> Unit) {
                     locked -> LockScreen(onUnlocked = onUnlocked)
                     else -> {
                         BackHandler(enabled = nav.canGoBack) { nav.back() }
+                        // An invite link waits until the user is signed in, set up and past the PIN.
+                        val invite by repo.pendingInvite.collectAsState()
+                        LaunchedEffect(invite) {
+                            invite?.let {
+                                nav.go(Screen.Join(it))
+                                repo.setPendingInvite(null)
+                            }
+                        }
+                        LaunchedEffect(showAlerts) {
+                            if (showAlerts) {
+                                if (nav.current != Screen.Alerts) nav.go(Screen.Alerts)
+                                onAlertsShown()
+                            }
+                        }
                         Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
                             AnimatedContent(
                                 targetState = nav.current,
@@ -121,6 +144,8 @@ fun AppRoot(repo: Repository, locked: Boolean, onUnlocked: () -> Unit) {
                                     Screen.Categories -> CategoriesScreen()
                                     Screen.Accounts -> AccountsScreen()
                                     Screen.Account -> AccountScreen(onBack = { nav.back() })
+                                    Screen.Alerts -> AlertsScreen()
+                                    is Screen.Join -> JoinScreen(s.code)
                                 }
                             }
                         }

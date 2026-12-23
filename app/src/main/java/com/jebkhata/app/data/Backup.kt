@@ -34,14 +34,16 @@ object Backup {
         root.put("people", JSONArray().apply {
             data.people.forEach {
                 put(JSONObject().put("id", it.id).put("name", it.name).put("phone", it.phone)
-                    .put("dueDate", it.dueDate?.toString() ?: JSONObject.NULL).put("createdAt", it.createdAt))
+                    .put("dueDate", it.dueDate?.toString() ?: JSONObject.NULL).put("createdAt", it.createdAt)
+                    .put("khataId", it.khataId ?: JSONObject.NULL).put("khataLive", it.khataLive))
             }
         })
         root.put("udhaar", JSONArray().apply {
             data.udhaar.forEach {
                 put(JSONObject().put("id", it.id).put("personId", it.personId).put("kind", it.kind.name)
                     .put("amount", it.amount).put("reason", it.reason).put("accountId", it.accountId ?: JSONObject.NULL)
-                    .put("date", it.date.toString()).put("createdAt", it.createdAt))
+                    .put("date", it.date.toString()).put("createdAt", it.createdAt)
+                    .put("sharedId", it.sharedId ?: JSONObject.NULL).put("mine", it.mine).put("disputed", it.disputed))
             }
         })
         root.put("txns", JSONArray().apply {
@@ -72,12 +74,14 @@ object Backup {
                 accounts = root.getJSONArray("accounts").objects().map { Account(it.getLong("id"), it.getString("name")) },
                 people = root.getJSONArray("people").objects().map {
                     Person(it.getLong("id"), it.getString("name"), it.optString("phone"),
-                        it.optStringOrNull("dueDate")?.let(LocalDate::parse), it.optLong("createdAt"))
+                        it.optStringOrNull("dueDate")?.let(LocalDate::parse), it.optLong("createdAt"),
+                        it.optStringOrNull("khataId"), it.optBoolean("khataLive"))
                 },
                 udhaar = root.getJSONArray("udhaar").objects().map {
                     UdhaarEntry(it.getLong("id"), it.getLong("personId"), UdhaarKind.valueOf(it.getString("kind")),
                         it.getLong("amount"), it.optString("reason"), it.optLongOrNull("accountId"),
-                        LocalDate.parse(it.getString("date")), it.optLong("createdAt"))
+                        LocalDate.parse(it.getString("date")), it.optLong("createdAt"),
+                        it.optStringOrNull("sharedId"), it.optBoolean("mine", true), it.optBoolean("disputed"))
                 },
                 txns = root.getJSONArray("txns").objects().map {
                     Txn(it.getLong("id"), TxnType.valueOf(it.getString("type")), it.getLong("amount"),

@@ -44,6 +44,10 @@ data class Person(
     val phone: String,
     val dueDate: LocalDate? = null,
     val createdAt: Long = 0,
+    /** The live khata shared with this person, or null when their udhaar is only on this side. */
+    val khataId: String? = null,
+    /** True once they joined the khata, false while the invite is waiting. */
+    val khataLive: Boolean = false,
 )
 
 data class UdhaarEntry(
@@ -55,6 +59,12 @@ data class UdhaarEntry(
     val accountId: Long?,
     val date: LocalDate,
     val createdAt: Long,
+    /** Id of this entry in the live khata, or null when it isn't shared. */
+    val sharedId: String? = null,
+    /** False when the other person added it. Only the person who added an entry can change it. */
+    val mine: Boolean = true,
+    /** The person who didn't add it marked it "Not correct". */
+    val disputed: Boolean = false,
 )
 
 /** Everything the app stores, loaded in one go. A personal ledger is small, so this is cheap. */

@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>JebKhata invite</title>
+<style>
+  body { margin: 0; background: #F4F2EC; color: #1C1B19; font: 16px/1.5 system-ui, sans-serif; }
+  main { max-width: 420px; margin: 0 auto; padding: 48px 20px; }
+  .card { background: #fff; border-radius: 20px; padding: 24px; }
+  h1 { font-size: 22px; line-height: 1.3; margin: 0 0 8px; }
+  p { margin: 0 0 16px; color: #6B665B; }
+  a.open { display: block; text-align: center; background: #0F6E5C; color: #fff; text-decoration: none; font-weight: 600; padding: 16px; border-radius: 16px; }
+  .code { font-size: 24px; font-weight: 700; letter-spacing: 1px; color: #1C1B19; margin: 4px 0 0; }
+  [hidden] { display: none; }
+</style>
+</head>
+<body>
+<main>
+  <div class="card" id="good" hidden>
+    <h1>A friend wants to share udhaar with you</h1>
+    <p>Open this invite in the JebKhata app to join.</p>
+    <a class="open" id="open">Open JebKhata</a>
+    <p style="margin: 24px 0 0">Button not working? In the app, go to Udhaar, tap Join and enter this code:</p>
+    <p class="code" id="code"></p>
+    <p style="margin: 24px 0 0">Don't have the app? Ask your friend to send it to you.</p>
+  </div>
+  <div class="card" id="bad" hidden>
+    <h1>This link isn't complete</h1>
+    <p style="margin: 0">Ask your friend to send the invite again from JebKhata.</p>
+  </div>
+</main>
+<script>
+  var m = location.pathname.match(/^\/i\/([A-Za-z0-9]{10})\/?$/);
+  if (m) {
+    var code = m[1].toUpperCase();
+    document.getElementById('code').textContent = code.slice(0, 5) + '-' + code.slice(5);
+    document.getElementById('open').href = 'intent://join/' + code + '#Intent;scheme=jebkhata;package=com.jebkhata.app;end';
+  }
+  document.getElementById(m ? 'good' : 'bad').hidden = false;
+</script>
+</body>
+</html>
